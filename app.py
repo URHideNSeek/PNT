@@ -1,4 +1,4 @@
-"""Streamlit entry point for the Unseen Robotics navigation trust simulator."""
+"""Streamlit entry point for the navigation trust simulator."""
 import json
 
 import pandas as pd
@@ -14,11 +14,13 @@ st.markdown("""<style>
 h1,h2,h3 {color:#102c47;}
 [data-testid="stMetric"] {background:white;border:1px solid #dce5ef;border-radius:12px;padding:16px;}
 [data-testid="stSidebar"] {background:#e9eff6;}
-.block-container {padding-top:2rem;}
+.block-container {padding-top:4rem;}
+[data-testid="stMetricLabel"] {white-space:normal;}
+[data-testid="stMetricValue"] {font-size:1.7rem;}
 </style>""", unsafe_allow_html=True)
 
-st.caption("UNSEEN ROBOTICS / RESEARCH & ENGINEERING / v0.1.2")
 st.title("Navigation trust lab")
+st.caption("Version 0.1.3 · Navigation uncertainty simulator")
 st.write("Explore how motion, altitude, light, and weather affect the observations supporting an aircraft's position estimate.")
 st.warning("ASSUMPTION MODEL · Sensor quality, weather response, and position bounds are illustrative. Calibrate with measured sensor data before using the results for design acceptance.")
 
@@ -205,20 +207,33 @@ st.session_state["current_result"] = result
 def distance_label(meters):
     return f"{meters * 100:.2f} cm" if meters < 1 else f"{meters:,.3f} m"
 
-metrics = st.columns(4)
-metrics[0].metric("Modeled horizontal 95% radius", distance_label(result["radius_m"]) if result["credible"] else "Unbounded by model")
-metrics[1].metric("Modeled vertical 95% ±", distance_label(result["vertical_m"]))
-metrics[2].metric("Last absolute fix age", f"{result['last_fix_age_s']:.0f} s")
-metrics[3].metric("Within selected radius · model", f"{100 * result['within_tolerance']:.1f}%" if result["within_tolerance"] is not None else "Invalidated")
+st.subheader("Do I have enough data to meet my tolerance?")
+if not result["credible"]:
+    st.error("UNKNOWN · A misleading position update was accepted. The model cannot support a reliable horizontal tolerance or confidence claim.")
+elif result["radius_m"] <= tolerance:
+    st.success(f"YES, IN THIS MODEL · The available data supports your {distance_label(tolerance)} horizontal tolerance at 95% modeled confidence.")
+else:
+    st.warning(f"NO, IN THIS MODEL · The available data does not support your {distance_label(tolerance)} horizontal tolerance at 95% modeled confidence. The required radius is {distance_label(result['radius_m'])}.")
+if result["credible"]:
+    st.write(f"**Where could I be?** Within **{distance_label(result['radius_m'])} horizontally** of the estimated position at **95% modeled confidence**. Height error is separately **±{distance_label(result['vertical_m'])} at 95%**.")
+    st.write(f"**Confidence within your selected {distance_label(tolerance)} radius:** **{100 * result['within_tolerance']:.1f}%** under the model assumptions.")
+st.caption("This simulator estimates uncertainty, not live coordinates. Confidence is calculated from assumed error statistics; it is not a measured mission-success probability. Horizontal and vertical 95% bounds are separate, not a joint 3D guarantee.")
+metrics = st.columns(2)
+metrics[0].metric("Horizontal radius · 95%", distance_label(result["radius_m"]) if result["credible"] else "Unknown",
+    help="A circle around the estimated horizontal position containing 95% of positions under the isotropic Gaussian model. This is a radius, not a diameter or ± error on each axis. An accepted injected fault invalidates it.")
+metrics[1].metric("Height error · 95%", "±" + distance_label(result["vertical_m"]),
+    help="Separate vertical 95% interval around estimated height. It depends on inertial propagation, range and barometer assumptions. It is not terrain clearance or a joint 3D bound.")
+metrics_more = st.columns(2)
+metrics_more[0].metric("Last absolute fix", f"{result['last_fix_age_s']:.0f} s ago",
+    help="Time since the last selected GNSS or georeferenced image update. If none was selected, this is time since initialization. A recent fix is not by itself proof of correct location.")
+metrics_more[1].metric("Confidence within tolerance", f"{100 * result['within_tolerance']:.1f}%" if result["within_tolerance"] is not None else "Unknown",
+    help="Modeled probability that horizontal error is inside your Required horizontal radius. This differs from the 95% radius: the radius fixes confidence at 95%, while this metric fixes your chosen radius and calculates confidence. Invalidated when an injected misleading fix is selected.")
+st.write(f"**Position evidence:** latest absolute reference **{result['last_fix']}** · relative-motion source **{result['velocity_source']}**.")
+if result["last_fix"] == "Initial alignment":
+    st.info("No absolute position correction has been selected. The estimate relies on the starting position and motion propagation.")
 if profile != "Custom" and ins:
     a_bias, g_bias, random_walk = INS_PROFILES[profile]
     st.caption(f"Effective INS inputs · {a_bias:g} µg accel bias · {g_bias:g} deg/hr gyro bias · {random_walk:g} deg/√hr ARW. Custom fields activate when Custom is selected.")
-if not result["credible"]:
-    st.error("An injected bad observation passed the residual gate. Position assurance is invalidated for this run. The nominal covariance curve does not bound this accepted fault.")
-elif result["radius_m"] > tolerance:
-    st.info(f"The modeled radius exceeds the selected {distance_label(tolerance)} requirement. This scenario would fail the illustrative handoff gate.")
-else:
-    st.success(f"The modeled radius is inside the selected {distance_label(tolerance)} requirement, subject to all displayed assumptions.")
 st.caption(f"{elapsed/60:.1f} min elapsed · {speed * elapsed/3600:.2f} mi traveled · constant {altitude} ft AGL · relative aiding: {result['velocity_source']}")
 
 scene_tab, layers_tab, uncertainty_tab, assumptions_tab = st.tabs(["Scene & sensor views", "Image processing layers", "Position & trust", "Assumptions & exports"])
@@ -295,4 +310,4 @@ with assumptions_tab:
     st.download_button("Download trust events CSV", result["events"].to_csv(index=False), "pnt_trust_events.csv", "text/csv")
     st.code(scenario_json, language="json")
 
-st.caption("UR NAVIGATION LAB · Engineering sensitivity prototype · Assumptions remain visible and versioned")
+st.caption("Navigation uncertainty simulator · Engineering sensitivity prototype")
