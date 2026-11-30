@@ -1,6 +1,6 @@
 # Navigation simulator input audit
 
-Version 0.1.1. All 130 automated tests passed. The inventory covers all 45 scenario inputs, including conditional hover duration and GNSS outage time. Automated tests change the actual Streamlit widgets through AppTest and assert numerical, temporal, or source-use effects. Context-specific prerequisites are enabled before changing a dependent control.
+Version 0.1.2. All 131 automated tests passed. The inventory covers all 45 scenario inputs, including conditional hover duration and GNSS outage time. Automated tests change the actual Streamlit widgets through AppTest and assert numerical, temporal, or source-use effects. Context-specific prerequisites are enabled before changing a dependent control.
 
 ## Control inventory
 
@@ -53,6 +53,8 @@ Version 0.1.1. All 130 automated tests passed. The inventory covers all 45 scena
 | GNSS loss after (s) | 300.0 | Longer GNSS availability reduces final fix age and uncertainty |
 
 ## Corrections
+
+- Calculation and image caches include the model version. Every widget test compares its cached numerical result with a fresh model calculation.
 
 - Visible and thermal views now show disabled placeholders when their camera is disabled. Thermal alone can supply the example feature and track layers.
 - Camera sampling affects the displayed view and the numerical quality calculation. Exposure affects visible brightness and motion blur.

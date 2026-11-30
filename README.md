@@ -1,6 +1,6 @@
 # UR Navigation Trust Simulator
 
-Streamlit prototype for exploring aircraft speed, altitude, weather, sensor availability, and modeled position uncertainty. Version 0.1.1 uses explicit engineering assumptions. Weather response and observation quality have not been calibrated against hardware or flight measurements.
+Streamlit prototype for exploring aircraft speed, altitude, weather, sensor availability, and modeled position uncertainty. Version 0.1.2 uses explicit engineering assumptions. Weather response and observation quality have not been calibrated against hardware or flight measurements.
 
 ## Run
 

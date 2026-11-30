@@ -8,6 +8,7 @@ from streamlit.testing.v1 import AppTest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from model import Scenario, simulate
 
 WIDGET_TYPES = ("slider", "select_slider", "selectbox", "checkbox", "number_input")
 
@@ -24,7 +25,12 @@ def change(app, key, value):
     item.set_value(value)
     app.run()
     assert not app.exception, [item.message for item in app.exception]
-    return app.session_state["current_scenario"], app.session_state["current_result"]
+    scenario = app.session_state["current_scenario"]
+    result = app.session_state["current_result"]
+    fresh = simulate(Scenario(**scenario))
+    assert result["radius_m"] == fresh["radius_m"]
+    assert result["vertical_m"] == fresh["vertical_m"]
+    return scenario, result
 
 
 def start(settings=None):
@@ -236,3 +242,18 @@ def test_cutoff_clamps_when_horizon_shrinks():
     scenario, result = change(app, "progress", 1)
     assert scenario["fix_cutoff_s"] <= scenario["elapsed_s"]
     assert result["last_fix_age_s"] <= scenario["elapsed_s"]
+
+
+def test_cache_keys_include_model_version():
+    import ast
+    tree = ast.parse((ROOT / "app.py").read_text())
+    cached_functions = {node.name: node for node in tree.body
+                        if isinstance(node, ast.FunctionDef) and node.name in ("calculate", "render")}
+    assert set(cached_functions) == {"calculate", "render"}
+    for node in cached_functions.values():
+        assert "model_version" in [argument.arg for argument in node.args.args]
+    calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
+             and isinstance(node.func, ast.Name) and node.func.id in cached_functions]
+    assert len(calls) == 2
+    for call in calls:
+        assert any(isinstance(argument, ast.Name) and argument.id == "MODEL_VERSION" for argument in call.args)

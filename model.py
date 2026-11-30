@@ -5,7 +5,7 @@ from math import exp, radians, sqrt, tan
 import numpy as np
 import pandas as pd
 
-MODEL_VERSION = "0.1.1-input-audit"
+MODEL_VERSION = "0.1.2-input-audit"
 LEVELS = {"None": 0.0, "Low": 0.25, "Medium": 0.6, "High": 1.0}
 # These are generic sensitivity profiles, not vendor performance predictions.
 INS_PROFILES = {

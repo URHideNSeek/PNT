@@ -17,7 +17,7 @@ h1,h2,h3 {color:#102c47;}
 .block-container {padding-top:2rem;}
 </style>""", unsafe_allow_html=True)
 
-st.caption("UNSEEN ROBOTICS / RESEARCH & ENGINEERING / v0.1.1")
+st.caption("UNSEEN ROBOTICS / RESEARCH & ENGINEERING / v0.1.2")
 st.title("Navigation trust lab")
 st.write("Explore how motion, altitude, light, and weather affect the observations supporting an aircraft's position estimate.")
 st.warning("ASSUMPTION MODEL · Sensor quality, weather response, and position bounds are illustrative. Calibrate with measured sensor data before using the results for design acceptance.")
@@ -97,17 +97,17 @@ scenario = Scenario(speed_mph=speed, altitude_ft=altitude, distance_miles=distan
     radar_velocity_sigma=radar_velocity, map_fault_m=map_fault, gps_fault_m=gps_fault)
 
 @st.cache_data(show_spinner=False, max_entries=32)
-def calculate(s):
+def calculate(s, model_version):
     return simulate(s)
 
 @st.cache_data(show_spinner=False, max_entries=16)
-def render(s, qualities, smear):
+def render(s, qualities, smear, model_version):
     return views(s, {"qualities": qualities, "smear_px": smear})
 
 if not ins:
     st.info("INS disabled · diagnostic case assumes independently supplied metric visual/radar velocity and separate aircraft stabilization. A monocular camera requires a source of metric scale.")
-result = calculate(scenario)
-images = render(scenario, result["qualities"], result["smear_px"])
+result = calculate(scenario, MODEL_VERSION)
+images = render(scenario, result["qualities"], result["smear_px"], MODEL_VERSION)
 # Retain the exact normal-entry result for UI regression tests and reproducibility.
 st.session_state["current_scenario"] = scenario.to_dict()
 st.session_state["current_result"] = result
