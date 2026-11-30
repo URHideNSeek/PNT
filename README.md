@@ -1,0 +1,79 @@
+# UR Navigation Trust Simulator
+
+Streamlit prototype for exploring aircraft speed, altitude, weather, sensor availability, and modeled position uncertainty. Version 0.1.0 uses explicit engineering assumptions. Weather response and observation quality have not been calibrated against hardware or flight measurements.
+
+## Run
+
+Python 3.11 or newer is recommended.
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m streamlit run app.py
+```
+
+On Windows, activate with `.venv\Scripts\activate`. Open the address printed by Streamlit, usually http://localhost:8501. The app runs without external services or API keys.
+
+## Controls and outputs
+
+- Groundspeed from 0 to 80 mph, altitude from 20 to 1,500 ft AGL, 1/5/6/10/12 statute mile legs, and mission progress. Zero groundspeed selects a timed hover.
+- Urban, suburban, built rural, or open-field geometry.
+- Day, dusk, lit night, and unlit night; overcast; 50–10,000 m visibility; independent none/low/medium/high rain and falling snow; snow-covered ground; wet sensor window.
+- Visible, thermal/LWIR, radar, LiDAR, barometer, INS, and GNSS availability. Qualitative rain/snow categories can be combined to explore mixed precipitation.
+- Lower/medium/higher/custom inertial error assumptions, camera sampling and exposure, thermal contrast, LiDAR range, reference compatibility, quality threshold, and map uncertainty.
+- GNSS outage after launch, denied GNSS throughout the leg, misleading GNSS residual, bad map-match residual, and a final interval without map fixes.
+- Reference scene, visible/thermal forward views, visible nadir view, schematic radar returns, example semantic labels, edge view, and candidate tracks.
+- Modeled 95% horizontal radius and vertical interval, conditional probability of being within a selected radius, source quality index, trust events, availability comparisons, JSON and CSV downloads.
+
+All images are deterministic procedural drawings. Their appearance changes with scenario controls. Thermal shades illustrate contrast, not calibrated temperature. Radar points illustrate returns, not an RF simulation. Scene labels and candidate tracks derive from known synthetic geometry. The model uses the selected scenario's assumed quality, not computer vision on rendered images.
+
+## Estimation assumptions
+
+`model.py` propagates a per-horizontal-axis covariance with state `[position, velocity, accelerometer_bias, tilt, gyro_bias]`. The transition includes accelerometer and gravity-projected tilt error, plus gyro-bias-driven tilt growth. Angular random walk enters process noise. Inputs and calculations use SI units. The same variance is assumed for both horizontal axes, giving a circular 95% radius `sqrt(-2 ln 0.05) * sigma`. Vertical uses a separate `[height, vertical_velocity]` covariance and `1.96 * sigma` interval. The two displayed 95% figures are marginal bounds.
+
+Relative-motion observations use the lowest modeled velocity variance among eligible visible, thermal, and radar sources. Absolute updates select the lowest-variance eligible GNSS or image match at each time step. This first version selects within each family rather than statistically fusing several correlated estimates. Non-selected sources remain available for inspection. A full federated estimator with maintained cross-covariances is future work.
+
+Map registration, GNSS systematic error, and height datum floors prevent repeated observations from removing all modeled uncertainty. A conservative relative-odometry reserve grows at 0.5% of distance since the last absolute fix, divided by source quality. Both that coefficient and the weather/texture response require calibration. Barometric and LiDAR datum floors are conservative illustrative values, not measured properties.
+
+Generic inertial profiles are sensitivity inputs, not selected-vendor performance claims. In-run bias instability does not specify an entire outage error distribution. Initialization, calibration, vibration, thermal effects, and estimator quality matter. The constant-velocity comparison without INS uses 1.5 m/s² unmeasured-acceleration uncertainty and assumes some separate means of maintaining flight. Metric camera velocity also assumes an independent scale source such as stereo or known range. It does not demonstrate flight-control feasibility without inertial sensing.
+
+The integrity example uses a 3σ scalar innovation gate. It tests explicit instantaneous offsets, not a complete spoofing or fault-detection strategy. Larger predicted uncertainty can admit a wrong observation. When an injected fault passes the gate, the app marks assurance invalid and suppresses the tolerance probability. Zero-mean covariance curves then remain diagnostic nominal curves. The app does not propagate an actual estimated position or an independent ground-truth error trajectory.
+
+LiDAR range is interpreted as height relative to a known surface for the vertical estimate, with a 1 m global-datum floor. Real deployments need terrain/surface elevation and attitude compensation. The app does not infer global height or surrounding obstacle clearance from one range return.
+
+## Boundaries and calibration path
+
+Each run holds speed, altitude, and environment constant. Progress changes elapsed time and sampled procedural geometry. A 10-mile setting evaluates constant-condition propagation for an out-and-back-length flight. It does not model the target climb, landing rejection state machine, flight energy, or actual route geometry.
+
+Replace assumed source-quality coefficients and noise floors with measured performance across the requested environmental matrix. Next, ingest synchronized image/IMU/range logs, extract actual features and residuals, and compare reported bounds with independent ground truth. Only then calibrate detection probabilities, error tails, common failure behavior, and mission acceptance thresholds. Preserve camera/IMU/map dependencies when extending the fusion architecture.
+
+Architecture references support the method, not the numerical weather coefficients.
+
+- VINS-Mono, camera–IMU estimation. https://arxiv.org/abs/1708.03852
+- VPAIR, aerial image reference matching. https://arxiv.org/abs/2205.11567
+- Thermal photometric calibration. https://ntrs.nasa.gov/citations/20220001567
+- PX4 navigation filter and consistency checks. https://docs.px4.io/main/en/advanced_config/tuning_the_ecl_ekf.html
+- Streamlit application testing. https://docs.streamlit.io/develop/api-reference/app-testing/st.testing.v1.apptest
+
+## Test
+
+```bash
+python -m pip install pytest
+python -m pytest -q
+```
+
+Tests cover uncertainty floors, GNSS denial, thermal reference compatibility, range limits, fault rejection and accepted-fault invalidation, missed fixes, inertial sensitivity, environmental combinations, deterministic rendering, and the normal Streamlit entry point with changed controls.
+
+## Git and hosting
+
+Repository https://github.com/URHideNSeek/PNT
+
+```bash
+git clone https://github.com/URHideNSeek/PNT.git
+cd PNT
+python -m pip install -r requirements.txt
+python -m streamlit run app.py
+```
+
+For Streamlit Community Cloud, select repository `URHideNSeek/PNT`, branch `main`, and entry point `app.py`. Use Python 3.12 for the tested runtime. No app secrets or API keys are required. Hosting status is tracked separately from the source commit.
