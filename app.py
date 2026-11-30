@@ -25,64 +25,154 @@ st.warning("ASSUMPTION MODEL · Sensor quality, weather response, and position b
 with st.sidebar:
     st.header("Scenario controls")
     with st.expander("Aircraft and mission", expanded=True):
-        speed = st.slider("Groundspeed (mph)", 0, 80, 30, key="speed")
-        altitude = st.slider("Altitude AGL (ft)", 20, 1500, 300, step=10, key="altitude")
-        distance = st.selectbox("Mission distance (statute miles)", [1.0, 5.0, 6.0, 10.0, 12.0], index=1, key="distance", disabled=speed == 0)
+        speed = st.slider("Groundspeed (mph)", 0, 80, 30, key="speed",
+            help='Aircraft speed over the ground in miles per hour. At a fixed route distance, higher speed shortens flight time but increases image motion blur. Select zero to explore a timed hover.',
+        )
+        altitude = st.slider("Altitude AGL (ft)", 20, 1500, 300, step=10, key="altitude",
+            help='Height above ground level in feet. Higher altitude enlarges the camera footprint and increases ground distance per pixel. LiDAR is excluded when this height exceeds its selected range. Altitude is constant during each run.',
+        )
+        distance = st.selectbox("Mission distance (statute miles)", [1.0, 5.0, 6.0, 10.0, 12.0], index=1, key="distance", disabled=speed == 0,
+            help='Total route length in statute miles. Combined with groundspeed and mission progress, this sets elapsed flight time. Ten miles represents an outbound-and-return distance under constant conditions. Disabled during hover.',
+        )
         if speed:
             duration = distance / speed * 3600
             st.caption(f"Constant-altitude leg duration · {duration / 60:.1f} min")
         else:
-            duration = float(st.slider("Hover duration (s)", 15, 1800, 300, key="hover_duration"))
-        progress = st.slider("Mission progress (%)", 1, 100, 100, key="progress")
+            duration = float(st.slider("Hover duration (s)", 15, 1800, 300, key="hover_duration",
+                help='Total time spent hovering in seconds. Mission progress selects how much of this interval has elapsed. Hover keeps traveled distance at zero while navigation uncertainty can still grow.',
+            ))
+        progress = st.slider("Mission progress (%)", 1, 100, 100, key="progress",
+            help='Point along the selected flight or hover interval, expressed as a percentage. This determines elapsed propagation time, distance traveled, and the scene sample shown.',
+        )
         elapsed = max(.01, duration * progress / 100)
-        environment = st.selectbox("Built environment", ["Suburban", "Urban", "Built rural", "Open field"], key="environment")
+        environment = st.selectbox("Built environment", ["Suburban", "Urban", "Built rural", "Open field"], key="environment",
+            help='Type of surroundings used to generate the scene and assign assumed landmark availability. Suburban, urban, built-rural, and open-field settings change structure density and source quality.',
+        )
     with st.expander("Light and weather", expanded=True):
-        lighting = st.selectbox("Illumination", ["Day", "Dusk", "Night lit", "Night unlit"], key="lighting")
-        overcast = st.checkbox("Overcast", key="overcast")
-        visibility = st.select_slider("Meteorological visibility (m)", [50,100,200,500,1000,2000,5000,10000], value=5000, key="visibility")
-        rain = st.selectbox("Rain", list(LEVELS), key="rain")
-        snow = st.selectbox("Falling snow", list(LEVELS), key="snow")
-        ground_snow = st.checkbox("Snow-covered ground", key="ground_snow")
-        wet_window = st.checkbox("Wet / obscured sensor window", key="wet_window")
+        lighting = st.selectbox("Illumination", ["Day", "Dusk", "Night lit", "Night unlit"], key="lighting",
+            help='Available visible illumination. Darkness reduces visible-camera quality. Thermal sensing depends on thermal contrast and a compatible reference for absolute map fixes.',
+        )
+        overcast = st.checkbox("Overcast", key="overcast",
+            help='Apply an assumed reduction in visible illumination and contrast. This represents cloud cover above the aircraft; reduced viewing distance is controlled separately by meteorological visibility.',
+        )
+        visibility = st.select_slider("Meteorological visibility (m)", [50,100,200,500,1000,2000,5000,10000], value=5000, key="visibility",
+            help='Meteorological viewing distance in meters. Shorter visibility increases assumed atmospheric attenuation of visible, thermal, and LiDAR observations. The thermal response is illustrative and requires calibration.',
+        )
+        rain = st.selectbox("Rain", list(LEVELS), key="rain",
+            help='Qualitative rain intensity. Higher rain reduces assumed visible, thermal, radar, and LiDAR quality and changes the displayed views. Low, Medium, and High have no calibrated rainfall-rate equivalents.',
+        )
+        snow = st.selectbox("Falling snow", list(LEVELS), key="snow",
+            help='Qualitative intensity of snow falling through the viewing path. Higher levels reduce source quality and add obscuration to the images. Ground snow cover is controlled separately.',
+        )
+        ground_snow = st.checkbox("Snow-covered ground", key="ground_snow",
+            help='Cover the generated ground with snow. This changes appearance and assumed texture or thermal contrast. A mismatch with the reference imagery further reduces map-match quality.',
+        )
+        wet_window = st.checkbox("Wet / obscured sensor window", key="wet_window",
+            help='Simulate droplets or contamination on the sensor window. This blurs the images and reduces visible, thermal, and LiDAR quality. It does not model water penetration or hardware damage.',
+        )
     with st.expander("Sensors and GPS", expanded=True):
-        gps = st.selectbox("GNSS mode", ["Unavailable", "Available", "Outage after launch", "Misleading position"], key="gps")
-        outage = st.number_input("GNSS loss after (s)", 0., 20000., 60., step=10., key="outage") if gps == "Outage after launch" else 0.
-        ins = st.checkbox("INS / IMU available", True, key="ins")
-        profile = st.selectbox("INS accuracy assumption", list(INS_PROFILES), index=1, key="profile", disabled=not ins)
-        visible = st.checkbox("Visible forward + downward cameras", True, key="visible")
-        thermal = st.checkbox("Thermal / LWIR camera", True, key="thermal")
-        radar = st.checkbox("Active radar · transmission enabled", False, key="radar")
-        lidar = st.checkbox("Downward LiDAR altimeter", True, key="lidar")
-        barometer = st.checkbox("Barometer", True, key="barometer")
+        gps = st.selectbox("GNSS mode", ["Unavailable", "Available", "Outage after launch", "Misleading position"], key="gps",
+            help='Choose continuous GNSS position aiding, complete denial, an outage after launch, or misleading position observations. Each candidate observation must pass the modeled residual gate before selection.',
+        )
+        outage = st.number_input("GNSS loss after (s)", 0., 20000., 60., step=10., key="outage",
+            help='Seconds after launch when GNSS becomes unavailable. GNSS observations at or after this time are withheld. An outage later than the current mission progress has not yet occurred.',
+        ) if gps == "Outage after launch" else 0.
+        ins = st.checkbox("INS / IMU available", True, key="ins",
+            help='Enable inertial propagation using the selected accuracy assumptions. With INS disabled, the diagnostic model assumes external metric velocity observations and separate aircraft stabilization.',
+        )
+        profile = st.selectbox("INS accuracy assumption", list(INS_PROFILES), index=1, key="profile", disabled=not ins,
+            help='Select generic accelerometer-bias, gyro-bias, and gyro-noise assumptions. Higher errors increase uncertainty when other observations cannot constrain it. Select Custom to activate the three custom fields. These are not vendor performance guarantees.',
+        )
+        visible = st.checkbox("Visible forward + downward cameras", True, key="visible",
+            help='Enable the forward and downward visible cameras for motion aiding and image-map matches. Disabling them removes their observations and replaces their views with a disabled-camera placeholder.',
+        )
+        thermal = st.checkbox("Thermal / LWIR camera", True, key="thermal",
+            help='Enable the thermal/LWIR camera for relative-motion aiding. Absolute thermal map updates also require a compatible reference or validated cross-modal matcher. Disabling thermal removes its observations.',
+        )
+        radar = st.checkbox("Active radar · transmission enabled", False, key="radar",
+            help='Enable transmitting radar and its assumed velocity observations. It may improve relative motion when camera aiding is weak. This version does not provide absolute radar map fixes.',
+        )
+        lidar = st.checkbox("Downward LiDAR altimeter", True, key="lidar",
+            help='Enable downward ranging within the selected maximum range and quality limits. It constrains vertical position under an assumed known-surface datum. A single range return does not locate the aircraft horizontally.',
+        )
+        barometer = st.checkbox("Barometer", True, key="barometer",
+            help='Enable pressure-height observations. They constrain vertical uncertainty using assumed observation noise and a datum floor. They do not directly provide horizontal position.',
+        )
     with st.expander("Reference map and trust"):
-        map_available = st.checkbox("Georeferenced map available", True, key="map_available")
-        thermal_reference = st.checkbox("Compatible thermal reference / validated cross-modal matcher", False, key="thermal_reference", disabled=not map_available or not thermal)
-        reference_snow = st.checkbox("Reference imagery also shows snow", False, key="reference_snow", disabled=not map_available)
-        map_sigma = st.number_input("Map registration uncertainty, 1σ per axis (m)", .01, 100., 3., step=.5, key="map_sigma", disabled=not map_available)
-        map_interval = st.slider("Nominal map-fix interval (s)", 2, 120, 10, key="map_interval", disabled=not map_available)
+        map_available = st.checkbox("Georeferenced map available", True, key="map_available",
+            help='Allow accepted georeferenced image matches to constrain horizontal position. Without the map, cameras can still provide relative motion, but absolute drift corrections require another source such as GNSS.',
+        )
+        thermal_reference = st.checkbox("Compatible thermal reference / validated cross-modal matcher", False, key="thermal_reference", disabled=not map_available or not thermal,
+            help='Assume a suitable thermal reference or validated matcher between thermal and reference imagery is available. This allows eligible thermal observations to provide absolute map updates. Requires thermal sensing and an available map.',
+        )
+        reference_snow = st.checkbox("Reference imagery also shows snow", False, key="reference_snow", disabled=not map_available,
+            help='Indicate whether the reference imagery shows snow-covered ground. Matching reference and current cover avoids the additional snow-mismatch penalty. This setting applies only to map matching.',
+        )
+        map_sigma = st.number_input("Map registration uncertainty, 1σ per axis (m)", .01, 100., 3., step=.5, key="map_sigma", disabled=not map_available,
+            help='One-standard-deviation uncertainty in map georegistration, per horizontal axis, in meters. Larger values limit the accuracy of absolute image fixes even when the visual match looks strong.',
+        )
+        map_interval = st.slider("Nominal map-fix interval (s)", 2, 120, 10, key="map_interval", disabled=not map_available,
+            help='Nominal seconds between attempted absolute image-map fixes. Updates occur at the exact selected interval when image quality is sufficient and fixes have not been withheld.',
+        )
         cutoff_max = min(600, max(1, int(elapsed)))
         if st.session_state.get("cutoff", 0) > cutoff_max:
             st.session_state["cutoff"] = cutoff_max
-        cutoff = st.slider("Withhold map fixes for final (s)", 0, cutoff_max, 0, key="cutoff", disabled=not map_available)
-        threshold = st.slider("Minimum assumed quality index", .05, .8, .20, .05, key="threshold")
-        tolerance = st.number_input("Required horizontal radius (m)", .01, 5000., 10., step=1., key="tolerance")
+        cutoff = st.slider("Withhold map fixes for final (s)", 0, cutoff_max, 0, key="cutoff", disabled=not map_available,
+            help='Withhold map fixes during this final number of seconds before the selected mission-progress point. Use it to explore missed landmarks near handoff. GNSS and relative-motion observations remain governed by their own settings.',
+        )
+        threshold = st.slider("Minimum assumed quality index", .05, .8, .20, .05, key="threshold",
+            help='Minimum assumed source quality on a zero-to-one scale for eligibility. Raising it rejects more low-quality observations. The quality score is a heuristic, not a calibrated probability of detection.',
+        )
+        tolerance = st.number_input("Required horizontal radius (m)", .01, 5000., 10., step=1., key="tolerance",
+            help='Required horizontal distance from the estimated position in meters. This changes the modeled containment probability and pass/fail comparison. It does not change the predicted position uncertainty.',
+        )
     with st.expander("Camera and ranging assumptions"):
-        image_width = st.selectbox("Camera width (pixels)", [640,1280,1920,3840], index=1, key="image_width", disabled=not visible and not thermal)
-        fov = st.slider("Horizontal field of view (degrees)", 30, 110, 70, key="fov", disabled=not visible and not thermal)
-        exposure = st.slider("Exposure / integration time (ms)", .1, 40., 2., .1, key="exposure", disabled=not visible and not thermal)
-        thermal_contrast = st.slider("Thermal contrast assumption", .05, 1., .7, .05, key="thermal_contrast", disabled=not thermal)
-        lidar_max = st.number_input("Selected LiDAR maximum range (m)", 5., 1000., 120., step=10., key="lidar_max", disabled=not lidar)
-        visual_velocity = st.number_input("Visual velocity noise at quality 1, 1σ (m/s)", .01, 5., .1, step=.01, key="visual_velocity", disabled=not visible and not thermal)
-        radar_velocity = st.number_input("Radar velocity noise at quality 1, 1σ (m/s)", .01, 5., .15, step=.01, key="radar_velocity", disabled=not radar)
+        image_width = st.selectbox("Camera width (pixels)", [640,1280,1920,3840], index=1, key="image_width", disabled=not visible and not thermal,
+            help='Horizontal camera sampling in pixels. More pixels reduce ground distance per pixel for a fixed altitude and field of view. The selected sampling also affects the displayed image detail.',
+        )
+        fov = st.slider("Horizontal field of view (degrees)", 30, 110, 70, key="fov", disabled=not visible and not thermal,
+            help='Horizontal camera field of view in degrees. A wider angle shows more ground but spreads the same pixels across a larger footprint, affecting sampling and motion blur.',
+        )
+        exposure = st.slider("Exposure / integration time (ms)", .1, 40., 2., .1, key="exposure", disabled=not visible and not thermal,
+            help='Camera exposure or integration interval in milliseconds. Longer exposure changes visible brightness and increases motion smear when the aircraft moves. The same interval is used for the illustrative camera blur calculation.',
+        )
+        thermal_contrast = st.slider("Thermal contrast assumption", .05, 1., .7, .05, key="thermal_contrast", disabled=not thermal,
+            help='Assumed distinguishability of thermal features on a zero-to-one scale. Lower contrast reduces thermal image detail and observation quality. This is an illustrative parameter rather than a measured temperature difference.',
+        )
+        lidar_max = st.number_input("Selected LiDAR maximum range (m)", 5., 1000., 120., step=10., key="lidar_max", disabled=not lidar,
+            help='Maximum usable range of the selected downward LiDAR in meters. The range source is rejected above this height; weather and window quality can also make it unusable below the limit.',
+        )
+        visual_velocity = st.number_input("Visual velocity noise at quality 1, 1σ (m/s)", .01, 5., .1, step=.01, key="visual_velocity", disabled=not visible and not thermal,
+            help='One-standard-deviation velocity noise in meters per second at source quality one. Actual modeled noise increases as image quality falls. Thermal uses an additional factor of 1.5. It affects position only when camera motion aiding is selected.',
+        )
+        radar_velocity = st.number_input("Radar velocity noise at quality 1, 1σ (m/s)", .01, 5., .15, step=.01, key="radar_velocity", disabled=not radar,
+            help='One-standard-deviation radar velocity noise in meters per second at quality one. Actual modeled noise increases as radar quality falls. Applies when radar is enabled and its velocity observation is selected.',
+        )
     with st.expander("Initialization and fault injection"):
-        position = st.number_input("Initial position uncertainty, 1σ (m)", .01, 100., 1., step=.1, key="position")
-        velocity = st.number_input("Initial velocity uncertainty, 1σ (m/s)", .01, 5., .1, step=.01, key="velocity")
-        tilt = st.number_input("Initial tilt uncertainty, 1σ (deg)", .001, 5., .05, step=.01, format="%.3f", key="tilt", disabled=not ins)
-        accel = st.number_input("Custom accel bias assumption (µg)", 1., 1000., 18., step=1., key="accel", disabled=not ins or profile != "Custom")
-        gyro = st.number_input("Custom gyro bias assumption (deg/hr)", .01, 100., 1.5, step=.1, key="gyro", disabled=not ins or profile != "Custom")
-        arw = st.number_input("Custom gyro ARW (deg/√hr)", .01, 5., .14, step=.01, key="arw", disabled=not ins or profile != "Custom")
-        map_fault = st.number_input("Injected map residual (m)", 0., 1000., 0., step=5., key="map_fault", disabled=not map_available)
-        gps_fault = st.number_input("Injected misleading GNSS residual (m)", 0., 1000., 100., step=5., key="gps_fault", disabled=gps != "Misleading position")
+        position = st.number_input("Initial position uncertainty, 1σ (m)", .01, 100., 1., step=.1, key="position",
+            help='One-standard-deviation starting position uncertainty in meters. It initializes horizontal and vertical uncertainty before observations are processed. Later aiding may reduce its effect.',
+        )
+        velocity = st.number_input("Initial velocity uncertainty, 1σ (m/s)", .01, 5., .1, step=.01, key="velocity",
+            help='One-standard-deviation starting velocity uncertainty in meters per second. It initializes both horizontal and vertical motion uncertainty. Better observations can constrain this error over time.',
+        )
+        tilt = st.number_input("Initial tilt uncertainty, 1σ (deg)", .001, 5., .05, step=.01, format="%.3f", key="tilt", disabled=not ins,
+            help='One-standard-deviation initial attitude tilt uncertainty in degrees. Tilt projects gravity into the horizontal acceleration estimate, increasing position uncertainty when aiding is insufficient. Applies when INS is enabled.',
+        )
+        accel = st.number_input("Custom accel bias assumption (µg)", 1., 1000., 18., step=1., key="accel", disabled=not ins or profile != "Custom",
+            help='Custom accelerometer bias uncertainty in micro-g, where one micro-g is one millionth of standard gravity. Larger bias drives greater inertial drift. Active only with INS enabled and the Custom profile selected.',
+        )
+        gyro = st.number_input("Custom gyro bias assumption (deg/hr)", .01, 100., 1.5, step=.1, key="gyro", disabled=not ins or profile != "Custom",
+            help='Custom gyro bias uncertainty in degrees per hour. It drives increasing tilt uncertainty and associated horizontal drift. Active only with INS enabled and the Custom profile selected.',
+        )
+        arw = st.number_input("Custom gyro ARW (deg/√hr)", .01, 5., .14, step=.01, key="arw", disabled=not ins or profile != "Custom",
+            help='Custom gyro angle random walk in degrees per square-root hour. It represents angular noise that accumulates in inertial propagation. Active only with INS enabled and the Custom profile selected.',
+        )
+        map_fault = st.number_input("Injected map residual (m)", 0., 1000., 0., step=5., key="map_fault", disabled=not map_available,
+            help='Injected instantaneous map-position residual in meters. The trust gate compares it with predicted and observation uncertainty. A selected nonzero injected residual invalidates the displayed position-assurance claim.',
+        )
+        gps_fault = st.number_input("Injected misleading GNSS residual (m)", 0., 1000., 100., step=5., key="gps_fault", disabled=gps != "Misleading position",
+            help='Injected GNSS-position residual in meters for Misleading position mode. Large offsets may be rejected; small offsets or large predicted uncertainty may allow acceptance. Acceptance invalidates the modeled assurance claim.',
+        )
 
 scenario = Scenario(speed_mph=speed, altitude_ft=altitude, distance_miles=distance, elapsed_s=elapsed,
     environment=environment, lighting=lighting, visibility_m=visibility, overcast=overcast,
