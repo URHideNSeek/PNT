@@ -59,10 +59,10 @@ with st.sidebar:
             help='Meteorological viewing distance in meters. Shorter visibility increases assumed atmospheric attenuation of visible, thermal, and LiDAR observations. The thermal response is illustrative and requires calibration.',
         )
         rain = st.selectbox("Rain", list(LEVELS), key="rain",
-            help='Qualitative rain intensity. Higher rain reduces assumed visible, thermal, radar, and LiDAR quality and changes the displayed views. Low, Medium, and High have no calibrated rainfall-rate equivalents.',
+            help='Rain options use the following model values. Multipliers apply to source quality before other conditions (1.00 = no rain penalty).\n\nNone: intensity 0.00; visible 1.00, thermal 1.00, radar 1.00, LiDAR 1.00.\n\nLow: intensity 0.25; visible 0.8625, thermal 0.90, radar 0.9375, LiDAR 0.8375.\n\nMedium: intensity 0.60; visible 0.67, thermal 0.76, radar 0.85, LiDAR 0.61.\n\nHigh: intensity 1.00; visible 0.45, thermal 0.60, radar 0.75, LiDAR 0.35.\n\nThese are illustrative coefficients, not measured detection probabilities. Rainfall rates in mm/hr are not calibrated; visibility is set separately.',
         )
         snow = st.selectbox("Falling snow", list(LEVELS), key="snow",
-            help='Qualitative intensity of snow falling through the viewing path. Higher levels reduce source quality and add obscuration to the images. Ground snow cover is controlled separately.',
+            help='Falling-snow options use the following model values. Multipliers apply to source quality before other conditions (1.00 = no falling-snow penalty).\n\nNone: intensity 0.00; visible 1.00, thermal 1.00, radar 1.00, LiDAR 1.00.\n\nLow: intensity 0.25; visible 0.825, thermal 0.8625, radar 0.955, LiDAR 0.8125.\n\nMedium: intensity 0.60; visible 0.58, thermal 0.67, radar 0.892, LiDAR 0.55.\n\nHigh: intensity 1.00; visible 0.30, thermal 0.45, radar 0.82, LiDAR 0.25.\n\nThese are illustrative coefficients, not measured detection probabilities. Snowfall rates in cm/hr or liquid-equivalent mm/hr are not calibrated. Ground snow cover and visibility are separate controls. Rain and snow multipliers multiply when both are selected.',
         )
         ground_snow = st.checkbox("Snow-covered ground", key="ground_snow",
             help='Cover the generated ground with snow. This changes appearance and assumed texture or thermal contrast. A mismatch with the reference imagery further reduces map-match quality.',
@@ -72,7 +72,7 @@ with st.sidebar:
         )
     with st.expander("Sensors and GPS", expanded=True):
         gps = st.selectbox("GNSS mode", ["Unavailable", "Available", "Outage after launch", "Misleading position"], key="gps",
-            help='Choose continuous GNSS position aiding, complete denial, an outage after launch, or misleading position observations. Each candidate observation must pass the modeled residual gate before selection.',
+            help='Unavailable: 0 GNSS updates throughout the run.\n\nAvailable: candidate position observations every 2 s (0.5 Hz), with 1.5 m measurement noise (1σ per axis) and a 0.8 m systematic uncertainty floor per axis.\n\nOutage after launch: same 2 s cadence and noise before the selected loss time (default 60 s); 0 GNSS observations at or after that time.\n\nMisleading position: same cadence and nominal noise, plus the injected residual (default 100 m, adjustable 0–1,000 m under Initialization and fault injection).\n\nEvery candidate passes a scalar 3σ residual gate: limit = 3 × sqrt(predicted position variance + 2.25 m²). Eligible GNSS may remain unselected when an eligible map fix has lower variance. The 0.8 m floor is not a guaranteed accuracy or a 95% radius. A selected misleading fix invalidates modeled position assurance.',
         )
         outage = st.number_input("GNSS loss after (s)", 0., 20000., 60., step=10., key="outage",
             help='Seconds after launch when GNSS becomes unavailable. GNSS observations at or after this time are withheld. An outage later than the current mission progress has not yet occurred.',
