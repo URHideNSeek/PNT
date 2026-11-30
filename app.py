@@ -20,7 +20,7 @@ h1,h2,h3 {color:#102c47;}
 </style>""", unsafe_allow_html=True)
 
 st.title("Navigation trust lab")
-st.caption("Version 0.1.3 · Navigation uncertainty simulator")
+st.caption("Version 0.1.4 · Navigation uncertainty simulator")
 st.write("Explore how motion, altitude, light, and weather affect the observations supporting an aircraft's position estimate.")
 st.warning("ASSUMPTION MODEL · Sensor quality, weather response, and position bounds are illustrative. Calibrate with measured sensor data before using the results for design acceptance.")
 
@@ -125,9 +125,6 @@ with st.sidebar:
         threshold = st.slider("Minimum assumed quality index", .05, .8, .20, .05, key="threshold",
             help='Minimum assumed source quality on a zero-to-one scale for eligibility. Raising it rejects more low-quality observations. The quality score is a heuristic, not a calibrated probability of detection.',
         )
-        tolerance = st.number_input("Required horizontal radius (m)", .01, 5000., 10., step=1., key="tolerance",
-            help='Required horizontal distance from the estimated position in meters. This changes the modeled containment probability and pass/fail comparison. It does not change the predicted position uncertainty.',
-        )
     with st.expander("Camera and ranging assumptions"):
         image_width = st.selectbox("Camera width (pixels)", [640,1280,1920,3840], index=1, key="image_width", disabled=not visible and not thermal,
             help='Horizontal camera sampling in pixels. More pixels reduce ground distance per pixel for a fixed altitude and field of view. The selected sampling also affects the displayed image detail.',
@@ -176,6 +173,13 @@ with st.sidebar:
             help='Injected GNSS-position residual in meters for Misleading position mode. Large offsets may be rejected; small offsets or large predicted uncertainty may allow acceptance. Acceptance invalidates the modeled assurance claim.',
         )
 
+st.subheader("Your navigation tolerances")
+horizontal_control, vertical_control = st.columns(2)
+tolerance = horizontal_control.slider("Horizontal tolerance · radius (m)", 0.10, 10.0, 10.0, step=0.10, format="%.2f", key="tolerance",
+    help="Choose a horizontal radius from 10 cm to 10 m. The model calculates the probability of horizontal error being inside this circle and checks whether it is at least 95%. Changing the requirement does not improve sensor accuracy.")
+vertical_tolerance = vertical_control.slider("Vertical tolerance · ± height (m)", 0.10, 10.0, 10.0, step=0.10, format="%.2f", key="vertical_tolerance",
+    help="Choose a vertical error allowance from ±10 cm to ±10 m. The model calculates the probability of height error being within this allowance and checks whether it is at least 95%. This is separate from horizontal confidence.")
+
 scenario = Scenario(speed_mph=speed, altitude_ft=altitude, distance_miles=distance, elapsed_s=elapsed,
     environment=environment, lighting=lighting, visibility_m=visibility, overcast=overcast,
     rain=rain, snow=snow, ground_snow=ground_snow, reference_snow=reference_snow, wet_window=wet_window,
@@ -184,7 +188,7 @@ scenario = Scenario(speed_mph=speed, altitude_ft=altitude, distance_miles=distan
     initial_position_m=position, initial_velocity_mps=velocity, initial_tilt_deg=tilt,
     map_available=map_available, thermal_reference=thermal_reference, map_sigma_m=map_sigma,
     map_interval_s=map_interval, fix_cutoff_s=cutoff, quality_threshold=threshold,
-    target_tolerance_m=tolerance, hfov_deg=fov, image_width=image_width, exposure_ms=exposure,
+    target_tolerance_m=tolerance, vertical_tolerance_m=vertical_tolerance, hfov_deg=fov, image_width=image_width, exposure_ms=exposure,
     thermal_contrast=thermal_contrast, lidar_max_m=lidar_max, visual_velocity_sigma=visual_velocity,
     radar_velocity_sigma=radar_velocity, map_fault_m=map_fault, gps_fault_m=gps_fault)
 
@@ -210,13 +214,14 @@ def distance_label(meters):
 st.subheader("Do I have enough data to meet my tolerance?")
 if not result["credible"]:
     st.error("UNKNOWN · A misleading position update was accepted. The model cannot support a reliable horizontal tolerance or confidence claim.")
-elif result["radius_m"] <= tolerance:
-    st.success(f"YES, IN THIS MODEL · The available data supports your {distance_label(tolerance)} horizontal tolerance at 95% modeled confidence.")
+elif result["radius_m"] <= tolerance and result["vertical_m"] <= vertical_tolerance:
+    st.success(f"YES, IN THIS MODEL · The available data supports your {distance_label(tolerance)} horizontal tolerance and ±{distance_label(vertical_tolerance)} vertical tolerance, each at 95% modeled confidence.")
 else:
-    st.warning(f"NO, IN THIS MODEL · The available data does not support your {distance_label(tolerance)} horizontal tolerance at 95% modeled confidence. The required radius is {distance_label(result['radius_m'])}.")
+    st.warning(f"NO, IN THIS MODEL · At least one tolerance is not met at 95% modeled confidence. Horizontal: {'PASS' if result['radius_m'] <= tolerance else 'FAIL'} (required {distance_label(tolerance)}). Vertical: {'PASS' if result['vertical_m'] <= vertical_tolerance else 'FAIL'} (required ±{distance_label(vertical_tolerance)}).")
 if result["credible"]:
     st.write(f"**Where could I be?** Within **{distance_label(result['radius_m'])} horizontally** of the estimated position at **95% modeled confidence**. Height error is separately **±{distance_label(result['vertical_m'])} at 95%**.")
     st.write(f"**Confidence within your selected {distance_label(tolerance)} radius:** **{100 * result['within_tolerance']:.1f}%** under the model assumptions.")
+st.write(f"**Confidence within ±{distance_label(vertical_tolerance)} height:** **{100 * result['within_vertical_tolerance']:.1f}%** under the model assumptions.")
 st.caption("This simulator estimates uncertainty, not live coordinates. Confidence is calculated from assumed error statistics; it is not a measured mission-success probability. Horizontal and vertical 95% bounds are separate, not a joint 3D guarantee.")
 metrics = st.columns(2)
 metrics[0].metric("Horizontal radius · 95%", distance_label(result["radius_m"]) if result["credible"] else "Unknown",
@@ -274,7 +279,8 @@ with uncertainty_tab:
     figure = go.Figure()
     for column, color in [("Horizontal 95% radius (m)", "#147d92"), ("Vertical 95% half-width (m)", "#9b62c5")]:
         figure.add_trace(go.Scatter(x=result["history"]["Time (s)"]/60, y=result["history"][column], name=column, line={"color":color,"width":3}))
-    figure.add_hline(y=tolerance, line_dash="dot", line_color="#d38832", annotation_text="Selected horizontal requirement")
+    figure.add_hline(y=tolerance, line_dash="dot", line_color="#d38832", annotation_text="Horizontal tolerance")
+    figure.add_hline(y=vertical_tolerance, line_dash="dash", line_color="#9b62c5", annotation_text="Vertical tolerance")
     figure.update_layout(xaxis_title="Elapsed time (min)", yaxis_title="Meters", height=390, margin={"l":20,"r":20,"t":30,"b":20}, legend={"orientation":"h","y":1.17})
     st.plotly_chart(figure, width="stretch")
     st.caption("Horizontal radius assumes isotropic Gaussian errors. Vertical is a separate 95% interval, not a joint 3D 95% bound. Curves are nominal if a fault was accepted.")
