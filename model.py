@@ -1,11 +1,11 @@
 """Illustrative covariance and sensor-availability model. SI units internally."""
 from dataclasses import asdict, dataclass, replace
-from math import exp, radians, sqrt, tan
+from math import erf, exp, radians, sqrt, tan
 
 import numpy as np
 import pandas as pd
 
-MODEL_VERSION = "0.1.2-input-audit"
+MODEL_VERSION = "0.1.4-tolerances"
 LEVELS = {"None": 0.0, "Low": 0.25, "Medium": 0.6, "High": 1.0}
 # These are generic sensitivity profiles, not vendor performance predictions.
 INS_PROFILES = {
@@ -62,6 +62,7 @@ class Scenario:
     map_fault_m: float = 0.0
     gps_fault_m: float = 100.0
     target_tolerance_m: float = 10.0
+    vertical_tolerance_m: float = 10.0
     seed: int = 42
 
     @property
@@ -297,6 +298,7 @@ def simulate(s):
     probability = -np.expm1(-s.target_tolerance_m**2 / (2 * sigma**2))
     return {"history": h, "sensors": pd.DataFrame(rows), "events": pd.DataFrame(events),
             "radius_m": float(end["Horizontal 95% radius (m)"]), "vertical_m": float(end["Vertical 95% half-width (m)"]),
+            "within_vertical_tolerance": erf(s.vertical_tolerance_m / (sqrt(2) * sqrt(vertical[0, 0]))),
             "within_tolerance": float(probability) if credible else None, "credible": credible,
             "velocity_source": velocity_choice[1] if velocity_choice else "None",
             "last_fix": latest_fix, "last_fix_age_s": float(end["Seconds since absolute fix"]),
@@ -315,5 +317,9 @@ def compare(s):
     for label, scenario in cases.items():
         result = simulate(scenario)
         output.append({"Case": label, "Horizontal 95% radius (m)": result["radius_m"], "Vertical 95% half-width (m)": result["vertical_m"],
+                       "Horizontal confidence (%)": 100 * result["within_tolerance"] if result["within_tolerance"] is not None else None,
+                       "Vertical confidence (%)": 100 * result["within_vertical_tolerance"],
+                       "Horizontal meets 95%": result["credible"] and result["radius_m"] <= scenario.target_tolerance_m,
+                       "Vertical meets 95%": result["vertical_m"] <= scenario.vertical_tolerance_m,
                        "Relative motion": result["velocity_source"], "No accepted injected fault": result["credible"]})
     return pd.DataFrame(output)
