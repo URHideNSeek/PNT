@@ -93,3 +93,84 @@ def test_rendering_is_reproducible_and_changes_with_conditions():
     assert a["Visible forward"].tobytes() == b["Visible forward"].tobytes()
     assert a["Visible forward"].tobytes() != dark["Visible forward"].tobytes()
     assert all(i.size == (960, 540) for i in a.values())
+
+
+def test_bad_fix_between_endpoints_is_logged_and_invalidates_assurance():
+    result = simulate(Scenario(gps="Misleading position", gps_fault_m=20, map_available=False,
+                               visible=False, thermal=False, elapsed_s=120))
+    events = result["events"]
+    assert len(events) == 61
+    assert events.iloc[0]["Decision"] == "Rejected by residual gate"
+    assert (events["Decision"] == "Accepted").any()
+    assert not result["credible"]
+    assert not result["history"].iloc[-1]["Assurance valid"]
+
+
+def test_unused_fault_candidate_does_not_invalidate_selected_solution():
+    result = simulate(Scenario(gps="Available", map_fault_m=.1, elapsed_s=30))
+    map_events = result["events"].query("Source == 'Georeferenced image match'")
+    assert (map_events["Decision"] == "Eligible, not selected").all()
+    assert result["credible"]
+
+
+def test_bad_measurement_floor_cannot_increase_prior_uncertainty():
+    from model import floored_update
+    covariance = np.eye(5)
+    updated = floored_update(covariance, 0, 10000, 100)
+    assert updated[0, 0] <= covariance[0, 0]
+    assert np.linalg.eigvalsh(updated).min() >= 0
+
+
+def test_map_updates_occur_at_exact_odd_interval():
+    result = simulate(Scenario(map_interval_s=3, elapsed_s=17))
+    assert result["events"]["Time (s)"].tolist() == [0, 3, 6, 9, 12, 15]
+    assert result["last_fix_age_s"] == 2
+
+
+def test_no_ins_ignores_inactive_custom_profile_parameters():
+    s = Scenario(ins=False, ins_profile="Custom", elapsed_s=30)
+    original = simulate(s)
+    changed = simulate(replace(s, accel_bias_ug=1000, gyro_bias_dph=100,
+                               gyro_arw=5, initial_tilt_deg=5))
+    assert np.array_equal(original["history"].to_numpy(), changed["history"].to_numpy())
+
+
+def test_quality_outputs_retain_full_precision():
+    s = Scenario(exposure_ms=2)
+    a = sensor_observations(s)[1]["Visible cameras"]
+    b = sensor_observations(replace(s, exposure_ms=2.0001))[1]["Visible cameras"]
+    assert a != b
+
+
+def test_rendered_resolution_exposure_and_disabled_sensor_outputs():
+    s = Scenario()
+    base = views(s, simulate(s))
+    low = replace(s, image_width=640)
+    low_views = views(low, simulate(low))
+    assert base["Visible forward"].tobytes() != low_views["Visible forward"].tobytes()
+    exposed = replace(s, exposure_ms=20, speed_mph=0)
+    short = replace(exposed, exposure_ms=2)
+    assert views(exposed, simulate(exposed))["Visible forward"].tobytes() != views(short, simulate(short))["Visible forward"].tobytes()
+    off = replace(s, visible=False, thermal=False)
+    disabled = views(off, simulate(off))
+    assert (np.asarray(disabled["Visible downward"]) == [14, 31, 48]).all(axis=2).mean() > .99
+    assert base["Visible downward"].tobytes() != disabled["Visible downward"].tobytes()
+    thermal = replace(s, visible=False)
+    thermal_layers = views(thermal, simulate(thermal))
+    assert thermal_layers["Edge features"].tobytes() != disabled["Edge features"].tobytes()
+
+
+def test_disabled_map_controls_do_not_change_propagation():
+    s = Scenario(map_available=False, visible=False, thermal=False, elapsed_s=17)
+    before = simulate(s)
+    after = simulate(replace(s, map_interval_s=3, map_sigma_m=50, fix_cutoff_s=10, map_fault_m=20))
+    assert np.array_equal(before["history"].to_numpy(), after["history"].to_numpy())
+
+
+def test_propagation_is_invariant_to_splitting_time_step():
+    from model import propagation_matrices
+    s = Scenario()
+    f, q = propagation_matrices(s, 2, 18, .14)
+    half_f, half_q = propagation_matrices(s, 1, 18, .14)
+    assert np.allclose(f, half_f @ half_f)
+    assert np.allclose(q, half_f @ half_q @ half_f.T + half_q)

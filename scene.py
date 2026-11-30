@@ -109,7 +109,7 @@ def weather(image, labels, s, thermal=False):
             array[ground] = array[ground] * .5 + 65
     if not thermal:
         light = {"Day": 1., "Dusk": .48, "Night lit": .20, "Night unlit": .035}[s.lighting]
-        array *= light * (.85 if s.overcast else 1.)
+        array *= light * s.exposure_ms / 2 * (.85 if s.overcast else 1.)
         if s.lighting == "Night lit":
             roofs = label_array == 3
             array[roofs] = np.minimum(255, array[roofs] * 2 + 15)
@@ -140,7 +140,18 @@ def weather(image, labels, s, thermal=False):
         for i in range(20):
             x, y = rng.integers(0, SIZE)
             draw.ellipse((int(x-12), int(y-18), int(x+12), int(y+18)), outline=(155, 165, 171), width=3)
+    # Render the selected sensor sampling before scaling to the display footprint.
+    # A slight sampling PSF retains the resolution trend above the display width.
+    result = result.filter(ImageFilter.GaussianBlur(SIZE[0] / s.image_width * .5))
+    sample_size = (min(SIZE[0], s.image_width), min(SIZE[1], round(s.image_width * SIZE[1] / SIZE[0])))
+    result = result.resize(sample_size, Image.Resampling.BOX).resize(SIZE, Image.Resampling.NEAREST)
     return result
+
+
+def disabled_view(label):
+    image = Image.new("RGB", SIZE, (14, 31, 48))
+    ImageDraw.Draw(image).text((40, 245), label, fill=(190, 207, 222))
+    return image
 
 
 def views(s, result):
@@ -149,15 +160,22 @@ def views(s, result):
     visible = weather(forward, labels, s)
     thermal = weather(forward, labels, s, True)
     nadir = weather(down, down_labels, s)
-    edges = nadir.convert("L").filter(ImageFilter.FIND_EDGES)
+    processing_view = nadir
+    processing_quality = result["qualities"]["Visible cameras"]
+    if not s.visible and s.thermal:
+        processing_view = weather(down, down_labels, s, True)
+        processing_quality = result["qualities"]["Thermal camera"]
+    edges = processing_view.convert("L").filter(ImageFilter.FIND_EDGES)
     semantic_array = np.zeros((SIZE[1], SIZE[0], 3), dtype=np.uint8)
     for value, color in PALETTE.items():
         semantic_array[np.asarray(down_labels) == value] = color
     semantic = Image.fromarray(semantic_array)
-    tracks = nadir.copy()
+    tracks = processing_view.copy()
     draw = ImageDraw.Draw(tracks)
-    quality = result["qualities"]["Visible cameras"]
+    quality = processing_quality
     count = int(len(down_landmarks) * quality)
+    if processing_quality < s.quality_threshold:
+        count = 0
     for u,v in down_landmarks[:count]:
         draw.ellipse((u-4,v-4,u+4,v+4), outline=(78, 238, 183), width=2)
     radar = Image.new("RGB", SIZE, (9, 22, 36))
@@ -178,6 +196,15 @@ def views(s, result):
             draw.point((int(u),int(v)), fill=(172,117,71))
     else:
         draw.text((390,260), "RADAR DISABLED", fill=(170,183,195))
+    if not s.visible:
+        visible = disabled_view("VISIBLE CAMERA DISABLED")
+        nadir = disabled_view("VISIBLE CAMERA DISABLED")
+    if not s.thermal:
+        thermal = disabled_view("THERMAL CAMERA DISABLED")
+    if not s.visible and not s.thermal:
+        edges = disabled_view("NO CAMERA INPUT")
+        tracks = disabled_view("NO CAMERA INPUT")
+        semantic = disabled_view("NO CAMERA INPUT")
     return {"Reference scene": forward, "Visible forward": visible, "Thermal forward": thermal,
             "Visible downward": nadir, "Radar returns": radar, "Edge features": edges,
             "Scene labels": semantic, "Candidate tracks": tracks}

@@ -1,11 +1,11 @@
 """Illustrative covariance and sensor-availability model. SI units internally."""
 from dataclasses import asdict, dataclass, replace
-from math import exp, pi, radians, sqrt, tan
+from math import exp, radians, sqrt, tan
 
 import numpy as np
 import pandas as pd
 
-MODEL_VERSION = "0.1.0-assumptions"
+MODEL_VERSION = "0.1.1-input-audit"
 LEVELS = {"None": 0.0, "Low": 0.25, "Medium": 0.6, "High": 1.0}
 # These are generic sensitivity profiles, not vendor performance predictions.
 INS_PROFILES = {
@@ -93,6 +93,8 @@ def sensor_observations(s):
     resolution = min(1.0, 0.12 / s.ground_sample_m)
     window = 0.45 if s.wet_window else 1.0
     cover = 0.60 if s.ground_snow else 1.0
+    exposure_signal = illumination * s.exposure_ms / 2
+    illumination = min(1.0, exposure_signal) / max(1.0, exposure_signal)
     visible_q = terrain * illumination * visible_transmission * (1 - .55 * rain) * (1 - .7 * snow)
     visible_q *= window * cover * resolution / sqrt(1 + smear**2)
     visible_q *= .85 if s.overcast else 1.0
@@ -119,9 +121,12 @@ def sensor_observations(s):
         if name == "LiDAR altimeter" and enabled and s.altitude_m > s.lidar_max_m:
             reason = "Beyond selected LiDAR range"
         rows.append({"Source": name, "Quality index": round(100 * quality, 1), "Status": status, "Contribution / reason": reason})
-    quality = {r["Source"]: r["Quality index"] / 100 for r in rows}
+    quality = {name: float(np.clip(value, 0, 1)) if enabled else 0.0
+               for name, enabled, value, role in values}
     snow_match = .3 if s.ground_snow != s.reference_snow else 1.0
     image_match_q = max(quality["Visible cameras"], quality["Thermal camera"] if s.thermal_reference else 0) * snow_match
+    if not s.map_available:
+        image_match_q = 0.0
     rows.append({"Source": "Georeferenced image match", "Quality index": round(100 * image_match_q, 1),
                  "Status": "Disabled" if not s.map_available else "Accepted" if image_match_q >= s.quality_threshold else "Rejected",
                  "Contribution / reason": "Shared image family; map uncertainty retained" if image_match_q >= s.quality_threshold else "Reference mismatch or insufficient image quality"})
@@ -142,83 +147,135 @@ def measurement_update(covariance, component, variance, residual=0.0):
     return (updated + updated.T) / 2, True
 
 
-def simulate(s):
-    if s.altitude_m <= 0 or s.visibility_m <= 0 or s.elapsed_s <= 0:
-        raise ValueError("Altitude, visibility, and elapsed time must be positive")
-    rows, qualities, smear = sensor_observations(s)
-    profile = INS_PROFILES[s.ins_profile]
-    accel, gyro, arw = (s.accel_bias_ug, s.gyro_bias_dph, s.gyro_arw) if s.ins_profile == "Custom" else profile
-    initial = [s.initial_position_m, s.initial_velocity_mps, accel * 9.80665e-6, radians(s.initial_tilt_deg), radians(gyro) / 3600]
-    covariance = np.diag(np.square(initial))
-    vertical = np.diag([s.initial_position_m**2, s.initial_velocity_mps**2])
-    # A 2-second maximum step supports event timing without large covariance jumps.
-    steps = max(1, int(np.ceil(s.elapsed_s / 2)))
-    dt = s.elapsed_s / steps
+def propagation_matrices(s, dt, accel, arw):
     f = np.eye(5)
     f[0, 1], f[0, 2], f[0, 3] = dt, .5 * dt**2, .5 * 9.80665 * dt**2
     f[1, 2], f[1, 3] = dt, 9.80665 * dt
     f[0, 4], f[1, 4], f[3, 4] = 9.80665 * dt**3 / 6, 9.80665 * dt**2 / 2, dt
-    q = np.diag([0.0, .03**2 * dt, (accel * 9.80665e-6 * .01)**2 * dt, 0.0, 0.0])
-    tilt_noise = np.array([9.80665 * dt**2 / 6, 9.80665 * dt / 2, 0, 1, 0])
-    q += np.outer(tilt_noise, tilt_noise) * (radians(arw) / 60)**2 * dt
+    # Integrate continuous process noise exactly so extra observation timestamps
+    # cannot change propagation error merely by splitting an integration step.
+    acceleration_covariance = np.array([[dt**3 / 3, dt**2 / 2], [dt**2 / 2, dt]])
+    q = np.zeros((5, 5))
+    q[:2, :2] = .03**2 * acceleration_covariance
+    integrated_bias = np.array([
+        [dt**5 / 20, dt**4 / 8, dt**3 / 6],
+        [dt**4 / 8, dt**3 / 3, dt**2 / 2],
+        [dt**3 / 6, dt**2 / 2, dt],
+    ])
+    q[np.ix_([0, 1, 2], [0, 1, 2])] += integrated_bias * (accel * 9.80665e-6 * .01)**2
+    tilt_scale = np.diag([9.80665, 9.80665, 1])
+    q[np.ix_([0, 1, 3], [0, 1, 3])] += tilt_scale @ integrated_bias @ tilt_scale * (radians(arw) / 60)**2
     if not s.ins:
-        # Constant-velocity fallback with intentionally large unmeasured-acceleration noise.
         f[:, 2:] = 0
-        q = np.diag([.25 * 1.5**2 * dt**4, 1.5**2 * dt**2, 0, 0, 0])
-    fv = np.array([[1.0, dt], [0.0, 1.0]])
-    qv = .15**2 * np.array([[dt**4 / 4, dt**3 / 2], [dt**3 / 2, dt**2]])
+        q = np.zeros((5, 5))
+        q[:2, :2] = 1.5**2 * acceleration_covariance
+    return f, q
+
+
+def floored_update(covariance, component, variance, floor):
+    """Preserve a conservative repeated-observation floor without worsening the prior."""
+    prior_variance = covariance[component, component]
+    updated, _ = measurement_update(covariance, component, variance)
+    updated[component, component] = max(updated[component, component], min(prior_variance, floor**2))
+    return updated
+
+
+def simulate(s):
+    if s.altitude_m <= 0 or s.visibility_m <= 0 or s.elapsed_s <= 0 or s.map_interval_s <= 0:
+        raise ValueError("Altitude, visibility, elapsed time, and map interval must be positive")
+    rows, qualities, smear = sensor_observations(s)
+    profile = INS_PROFILES[s.ins_profile]
+    accel, gyro, arw = (s.accel_bias_ug, s.gyro_bias_dph, s.gyro_arw) if s.ins_profile == "Custom" else profile
+    initial = [s.initial_position_m, s.initial_velocity_mps, accel * 9.80665e-6,
+               radians(s.initial_tilt_deg), radians(gyro) / 3600]
+    covariance = np.diag(np.square(initial))
+    vertical = np.diag([s.initial_position_m**2, s.initial_velocity_mps**2])
     velocity_choices = []
-    for source, sigma in [("Visible cameras", s.visual_velocity_sigma), ("Thermal camera", s.visual_velocity_sigma * 1.5), ("Radar", s.radar_velocity_sigma)]:
+    for source, sigma in [("Visible cameras", s.visual_velocity_sigma),
+                          ("Thermal camera", s.visual_velocity_sigma * 1.5),
+                          ("Radar", s.radar_velocity_sigma)]:
         if qualities[source] >= s.quality_threshold:
             velocity_choices.append((sigma / qualities[source], source))
     velocity_choice = min(velocity_choices) if velocity_choices else None
+
+    # Observation cadence stays fixed when the horizon or map-fix interval changes.
+    regular_times = set(np.arange(0, s.elapsed_s + 1e-8, 2).tolist())
+    last_map_time = max(0.0, s.elapsed_s - s.fix_cutoff_s)
+    map_times = set()
+    if s.map_available and qualities["Georeferenced image match"] >= s.quality_threshold:
+        map_times = set(np.arange(0, last_map_time + 1e-8, s.map_interval_s).tolist())
+    times = regular_times | map_times | {s.elapsed_s}
+    if 0 < s.gps_outage_s < s.elapsed_s and s.gps == "Outage after launch":
+        times.add(s.gps_outage_s)
     history, events = [], []
     last_absolute = 0.0
-    last_map = -s.map_interval_s
     absolute_floor = s.initial_position_m
     latest_fix = "Initial alignment"
     gps_state = "Unavailable"
-    for step in range(steps + 1):
-        t = step * dt
-        if step:
+    credible = True
+    selected_counts = {row["Source"]: 0 for row in rows}
+    selected_counts["GNSS"] = 0
+    previous_time = 0.0
+    for t in sorted(times):
+        dt = t - previous_time
+        if dt > 0:
+            f, q = propagation_matrices(s, dt, accel, arw)
             covariance = f @ covariance @ f.T + q
+            fv = np.array([[1.0, dt], [0.0, 1.0]])
+            qv = .15**2 * np.array([[dt**3 / 3, dt**2 / 2], [dt**2 / 2, dt]])
+            if not s.ins:
+                qv *= 100
             vertical = fv @ vertical @ fv.T + qv
-        if velocity_choice:
+        previous_time = t
+        regular_observation = t in regular_times
+        if velocity_choice and regular_observation:
             covariance, _ = measurement_update(covariance, 1, velocity_choice[0]**2)
-        candidates = []
+            selected_counts[velocity_choice[1]] += 1
+        if s.ins and regular_observation:
+            selected_counts["INS / IMU"] += 1
         gps_present = s.gps != "Unavailable" and (s.gps != "Outage after launch" or t < s.gps_outage_s)
-        gps_state = "Unavailable"
-        if gps_present:
+        if not gps_present:
+            gps_state = "Unavailable"
+        observations = []
+        if gps_present and regular_observation:
             residual = s.gps_fault_m if s.gps == "Misleading position" else 0.0
-            _, accepted = measurement_update(covariance, 0, 1.5**2, residual)
-            gps_state = "Accepted" if accepted else "Rejected by residual gate"
+            observations.append(("GNSS", 1.5**2, .8, residual))
+        if s.map_available and qualities["Georeferenced image match"] >= s.quality_threshold and t in map_times:
+            image_sigma = max(.15, s.ground_sample_m * 2) / qualities["Georeferenced image match"]
+            variance = image_sigma**2 + s.map_sigma_m**2
+            # Retain observation quality conservatively in the repeated-fix floor.
+            observations.append(("Georeferenced image match", variance, sqrt(variance), s.map_fault_m))
+        candidates = []
+        event_indices = {}
+        for source, variance, floor, residual in observations:
+            _, accepted = measurement_update(covariance, 0, variance, residual)
+            decision = "Eligible, not selected" if accepted else "Rejected by residual gate"
+            event_indices[source] = len(events)
+            events.append({"Time (s)": round(t, 3), "Source": source, "Decision": decision,
+                           "Injected residual (m)": residual,
+                           "Gate limit (m)": 3 * sqrt(covariance[0, 0] + variance)})
             if accepted:
-                candidates.append((1.5**2, .8, "GNSS", residual))
-            if step == 0 or step == steps:
-                events.append({"Time (s)": round(t, 2), "Source": "GNSS", "Decision": gps_state, "Injected residual (m)": residual})
-        map_due = t - last_map >= s.map_interval_s - 1e-8
-        within_cutoff = t <= s.elapsed_s - s.fix_cutoff_s + 1e-8
-        if s.map_available and qualities["Georeferenced image match"] >= s.quality_threshold and map_due and within_cutoff:
-            last_map = t
-            variance = (max(.15, s.ground_sample_m * 2) / qualities["Georeferenced image match"])**2 + s.map_sigma_m**2
-            _, accepted = measurement_update(covariance, 0, variance, s.map_fault_m)
-            events.append({"Time (s)": round(t, 2), "Source": "Image map match", "Decision": "Accepted" if accepted else "Rejected by residual gate", "Injected residual (m)": s.map_fault_m})
-            if accepted:
-                candidates.append((variance, s.map_sigma_m, "Image map match", s.map_fault_m))
+                candidates.append((variance, source, floor, residual))
+            if source == "GNSS":
+                gps_state = decision
         if candidates:
-            # One absolute update per step avoids treating image/GNSS estimates as independent votes.
-            variance, floor, latest_fix, residual = min(candidates)
-            covariance, _ = measurement_update(covariance, 0, variance, residual)
+            variance, source, floor, residual = min(candidates)
+            covariance = floored_update(covariance, 0, variance, floor)
+            events[event_indices[source]]["Decision"] = "Accepted"
+            selected_counts[source] += 1
+            credible = credible and residual == 0
+            if source == "GNSS":
+                gps_state = "Accepted"
             absolute_floor = floor
-            covariance[0, 0] = max(covariance[0, 0], floor**2)
+            latest_fix = "Image map match" if source == "Georeferenced image match" else source
             last_absolute = t
-        if s.barometer:
-            vertical, _ = measurement_update(vertical, 0, 2.0**2)
-            vertical[0, 0] = max(vertical[0, 0], 1.5**2)
-        if qualities["LiDAR altimeter"] >= s.quality_threshold:
-            # 1 m floor represents uncertain surface elevation relative to the global datum.
-            vertical, _ = measurement_update(vertical, 0, (.15 / qualities["LiDAR altimeter"])**2 + 1.0)
-            vertical[0, 0] = max(vertical[0, 0], 1.0)
+        if regular_observation and qualities["Barometer"] >= s.quality_threshold:
+            vertical = floored_update(vertical, 0, 2.0**2, 1.5)
+            selected_counts["Barometer"] += 1
+        if regular_observation and qualities["LiDAR altimeter"] >= s.quality_threshold:
+            range_noise = .15 / qualities["LiDAR altimeter"]
+            vertical = floored_update(vertical, 0, range_noise**2 + 1.0, sqrt(range_noise**2 + 1.0))
+            selected_counts["LiDAR altimeter"] += 1
         gap = t - last_absolute
         odometry_reserve = 0.0
         if velocity_choice:
@@ -226,17 +283,18 @@ def simulate(s):
         sigma = sqrt(max(0, covariance[0, 0]) + odometry_reserve**2)
         radius = sqrt(-2 * np.log(.05)) * sigma
         vertical_95 = 1.95996398454 * sqrt(max(0, vertical[0, 0]))
-        history.append({"Time (s)": round(t, 3), "Distance (mi)": s.speed_mps * t / 1609.344,
+        history.append({"Time (s)": round(t, 6), "Distance (mi)": s.speed_mps * t / 1609.344,
                         "Horizontal 95% radius (m)": radius, "Vertical 95% half-width (m)": vertical_95,
-                        "Seconds since absolute fix": gap})
+                        "Seconds since absolute fix": gap, "Assurance valid": credible})
     h = pd.DataFrame(history)
     end = h.iloc[-1]
-    rows.append({"Source": "GNSS", "Quality index": 100.0 if gps_state == "Accepted" else 0.0,
+    rows.append({"Source": "GNSS", "Quality index": 100.0 if gps_state in ("Accepted", "Eligible, not selected") else 0.0,
                  "Status": gps_state, "Contribution / reason": s.gps})
+    for row in rows:
+        row["Updates used"] = selected_counts[row["Source"]]
+        if row["Source"] != "GNSS" and row["Status"] == "Accepted":
+            row["Status"] = "Used" if row["Updates used"] else "Eligible, not selected"
     probability = -np.expm1(-s.target_tolerance_m**2 / (2 * sigma**2))
-    faults_accepted = [e for e in events if e["Injected residual (m)"] and e["Decision"] == "Accepted"]
-    # An accepted fault invalidates the zero-mean uncertainty model. Avoid presenting false assurance.
-    credible = not faults_accepted
     return {"history": h, "sensors": pd.DataFrame(rows), "events": pd.DataFrame(events),
             "radius_m": float(end["Horizontal 95% radius (m)"]), "vertical_m": float(end["Vertical 95% half-width (m)"]),
             "within_tolerance": float(probability) if credible else None, "credible": credible,

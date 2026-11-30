@@ -1,6 +1,6 @@
 # UR Navigation Trust Simulator
 
-Streamlit prototype for exploring aircraft speed, altitude, weather, sensor availability, and modeled position uncertainty. Version 0.1.0 uses explicit engineering assumptions. Weather response and observation quality have not been calibrated against hardware or flight measurements.
+Streamlit prototype for exploring aircraft speed, altitude, weather, sensor availability, and modeled position uncertainty. Version 0.1.1 uses explicit engineering assumptions. Weather response and observation quality have not been calibrated against hardware or flight measurements.
 
 ## Run
 
@@ -26,21 +26,21 @@ On Windows, activate with `.venv\Scripts\activate`. Open the address printed by 
 - Reference scene, visible/thermal forward views, visible nadir view, schematic radar returns, example semantic labels, edge view, and candidate tracks.
 - Modeled 95% horizontal radius and vertical interval, conditional probability of being within a selected radius, source quality index, trust events, availability comparisons, JSON and CSV downloads.
 
-All images are deterministic procedural drawings. Their appearance changes with scenario controls. Thermal shades illustrate contrast, not calibrated temperature. Radar points illustrate returns, not an RF simulation. Scene labels and candidate tracks derive from known synthetic geometry. The model uses the selected scenario's assumed quality, not computer vision on rendered images.
+All images are deterministic procedural drawings. Their appearance changes with scenario controls. Camera sampling changes the displayed sampling/blur as well as the numerical model. Exposure changes visible brightness and motion smear. Disabled cameras display a placeholder, and thermal imagery feeds example processing layers when it is the only enabled camera. Thermal shades illustrate contrast, not calibrated temperature. Radar points illustrate returns, not an RF simulation. Scene labels and candidate tracks derive from known synthetic geometry. The model uses the selected scenario's assumed quality, not computer vision on rendered images.
 
 ## Estimation assumptions
 
-`model.py` propagates a per-horizontal-axis covariance with state `[position, velocity, accelerometer_bias, tilt, gyro_bias]`. The transition includes accelerometer and gravity-projected tilt error, plus gyro-bias-driven tilt growth. Angular random walk enters process noise. Inputs and calculations use SI units. The same variance is assumed for both horizontal axes, giving a circular 95% radius `sqrt(-2 ln 0.05) * sigma`. Vertical uses a separate `[height, vertical_velocity]` covariance and `1.96 * sigma` interval. The two displayed 95% figures are marginal bounds.
+`model.py` propagates a per-horizontal-axis covariance with state `[position, velocity, accelerometer_bias, tilt, gyro_bias]`. The transition includes accelerometer and gravity-projected tilt error, plus gyro-bias-driven tilt growth. Angular random walk enters process noise. Inputs and calculations use SI units. Without INS, the vertical unmeasured-acceleration assumption also increases. The same variance is assumed for both horizontal axes, giving a circular 95% radius `sqrt(-2 ln 0.05) * sigma`. Vertical uses a separate `[height, vertical_velocity]` covariance and `1.96 * sigma` interval. The two displayed 95% figures are marginal bounds.
 
 Relative-motion observations use the lowest modeled velocity variance among eligible visible, thermal, and radar sources. Absolute updates select the lowest-variance eligible GNSS or image match at each time step. This first version selects within each family rather than statistically fusing several correlated estimates. Non-selected sources remain available for inspection. A full federated estimator with maintained cross-covariances is future work.
 
-Map registration, GNSS systematic error, and height datum floors prevent repeated observations from removing all modeled uncertainty. A conservative relative-odometry reserve grows at 0.5% of distance since the last absolute fix, divided by source quality. Both that coefficient and the weather/texture response require calibration. Barometric and LiDAR datum floors are conservative illustrative values, not measured properties.
+Conservative repeated-observation floors retain map registration, image quality, GNSS systematic error, and height datum uncertainty. A measurement cannot raise position variance above the prior solely because its floor is larger. Image fixes retain the combined sampling/quality and registration variance as a conservative floor. A conservative relative-odometry reserve grows at 0.5% of distance since the last absolute fix, divided by source quality. Both that coefficient and the weather/texture response require calibration. Barometric and LiDAR datum floors are conservative illustrative values, not measured properties.
 
-Generic inertial profiles are sensitivity inputs, not selected-vendor performance claims. In-run bias instability does not specify an entire outage error distribution. Initialization, calibration, vibration, thermal effects, and estimator quality matter. The constant-velocity comparison without INS uses 1.5 m/s² unmeasured-acceleration uncertainty and assumes some separate means of maintaining flight. Metric camera velocity also assumes an independent scale source such as stereo or known range. It does not demonstrate flight-control feasibility without inertial sensing.
+Generic inertial profiles are sensitivity inputs, not selected-vendor performance claims. In-run bias instability does not specify an entire outage error distribution. Initialization, calibration, vibration, thermal effects, and estimator quality matter. The constant-velocity comparison without INS uses 1.5 m/s²/√Hz unmeasured-acceleration process-noise density and assumes some separate means of maintaining flight. Metric camera velocity also assumes an independent scale source such as stereo or known range. It does not demonstrate flight-control feasibility without inertial sensing.
 
-The integrity example uses a 3σ scalar innovation gate. It tests explicit instantaneous offsets, not a complete spoofing or fault-detection strategy. Larger predicted uncertainty can admit a wrong observation. When an injected fault passes the gate, the app marks assurance invalid and suppresses the tolerance probability. Zero-mean covariance curves then remain diagnostic nominal curves. The app does not propagate an actual estimated position or an independent ground-truth error trajectory.
+The integrity example uses a 3σ scalar innovation gate. It tests explicit instantaneous offsets, not a complete spoofing or fault-detection strategy. Larger predicted uncertainty can admit a wrong observation. When an injected fault passes the gate, the app marks assurance invalid and suppresses the tolerance probability. Zero-mean covariance curves then remain diagnostic nominal curves. All GNSS and map attempts are logged, including intermediate rejections and eligible alternatives that were not selected. Only a selected injected fault invalidates assurance. Map fixes occur at the exact configured interval, independently of the two-second relative/GNSS observation cadence. The app does not propagate an actual estimated position or an independent ground-truth error trajectory.
 
-LiDAR range is interpreted as height relative to a known surface for the vertical estimate, with a 1 m global-datum floor. Real deployments need terrain/surface elevation and attitude compensation. The app does not infer global height or surrounding obstacle clearance from one range return.
+LiDAR range is interpreted as height relative to a known surface for the vertical estimate, with a 1 m global-datum floor plus quality-dependent range noise. Real deployments need terrain/surface elevation and attitude compensation. The app does not infer global height or surrounding obstacle clearance from one range return.
 
 ## Boundaries and calibration path
 
@@ -69,6 +69,8 @@ Tests cover uncertainty floors, GNSS denial, thermal reference compatibility, ra
 
 Repository https://github.com/URHideNSeek/PNT
 
+Hosted app https://urpnts.streamlit.app/
+
 ```bash
 git clone https://github.com/URHideNSeek/PNT.git
 cd PNT
@@ -77,3 +79,7 @@ python -m streamlit run app.py
 ```
 
 For Streamlit Community Cloud, select repository `URHideNSeek/PNT`, branch `main`, and entry point `app.py`. Use Python 3.12 for the tested runtime. No app secrets or API keys are required. Hosting status is tracked separately from the source commit.
+
+## Input audit
+
+All 45 scenario inputs, including conditional hover and GNSS-outage inputs, are exercised through Streamlit AppTest. Context-dependent fields are disabled when their source or Custom INS mode is inactive. Tests assert expected numerical or source-status effects, exact map timing, fault logging, appropriate no-effect cases, and rendering changes. See [CONTROL_AUDIT.md](CONTROL_AUDIT.md) for the control inventory and verification scope.
