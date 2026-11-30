@@ -1,6 +1,6 @@
-# UR Navigation Trust Simulator
+# Navigation Trust Simulator
 
-Streamlit prototype for exploring aircraft speed, altitude, weather, sensor availability, and modeled position uncertainty. Version 0.1.2 uses explicit engineering assumptions. Weather response and observation quality have not been calibrated against hardware or flight measurements.
+Streamlit prototype for exploring aircraft speed, altitude, weather, sensor availability, and modeled position uncertainty. Version 0.2.0 uses explicit engineering assumptions. Weather response and observation quality have not been calibrated against hardware or flight measurements.
 
 ## Run
 
@@ -82,4 +82,12 @@ For Streamlit Community Cloud, select repository `URHideNSeek/PNT`, branch `main
 
 ## Input audit
 
-All 45 scenario inputs, including conditional hover and GNSS-outage inputs, are exercised through Streamlit AppTest. Context-dependent fields are disabled when their source or Custom INS mode is inactive. Tests assert expected numerical or source-status effects, exact map timing, fault logging, appropriate no-effect cases, and rendering changes. See [CONTROL_AUDIT.md](CONTROL_AUDIT.md) for the control inventory and verification scope.
+All scenario inputs, including conditional hover and GNSS-outage inputs, are exercised through Streamlit AppTest. Context-dependent fields are disabled when their source or Custom INS mode is inactive. Tests assert expected numerical or source-status effects, exact map timing, fault logging, appropriate no-effect cases, and rendering changes. See [CONTROL_AUDIT.md](CONTROL_AUDIT.md) for the control inventory and verification scope.
+
+## Accuracy budgets and day/night optimization (0.2.0)
+
+The main-page requirement sliders cover 0.1–10 m horizontal radius and vertical half-width. Default requirements are 1 m and ±0.5 m. New controls expose range noise, surface/datum uncertainty, range and camera calibration error, boresight projection error, residual timestamp uncertainty, compensated map-processing age, and independent motion/range update intervals. GNSS and barometer retain their 2 s cadence. Defaults use 0.15 m horizontal map registration, 0.10 m range noise, 0.10 m datum uncertainty, 0.03 m calibration errors, 0.01 deg boresight uncertainty, 5 ms timestamp uncertainty, 0.1 s compensated processing age, 1 s map updates, and 0.5 s motion/range updates.
+
+Pre-update and post-update bounds are evaluated at each observation event. The app reports endpoint results, full-run maxima including initialization, and maxima after the first 30 s. Vertical uncertainty is a half-width, not a radius. These are separate marginal 95% bounds. Between-event monotonic growth is assumed for this fixed-condition model; no continuous-time formal bound is claimed.
+
+Run `python optimize.py` to reproduce the bounded optics and sensor-budget study. See [OPTIMIZATION.md](OPTIMIZATION.md) and `optimization_results.json` for all assumptions, results and full presets. Main-page buttons load the best tested daylight and night designs into every corresponding control. Radar alternatives transmit and do not supply absolute fixes. The night optimum is conditional on a compatible thermal reference, ideal contrast and an unvalidated short integration time. The model does not simulate thermal detector integration/noise tradeoffs. More conservative 2–10 ms night integration sensitivity is documented in the study.

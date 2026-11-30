@@ -5,7 +5,7 @@ from math import erf, exp, radians, sqrt, tan
 import numpy as np
 import pandas as pd
 
-MODEL_VERSION = "0.1.4-tolerances"
+MODEL_VERSION = "0.2.0-error-budgets"
 LEVELS = {"None": 0.0, "Low": 0.25, "Medium": 0.6, "High": 1.0}
 # These are generic sensitivity profiles, not vendor performance predictions.
 INS_PROFILES = {
@@ -48,8 +48,8 @@ class Scenario:
     initial_tilt_deg: float = 0.05
     map_available: bool = True
     thermal_reference: bool = False
-    map_sigma_m: float = 3.0
-    map_interval_s: float = 10.0
+    map_sigma_m: float = .15
+    map_interval_s: float = 1.0
     fix_cutoff_s: float = 0.0
     quality_threshold: float = 0.20
     visual_velocity_sigma: float = 0.10
@@ -63,6 +63,15 @@ class Scenario:
     gps_fault_m: float = 100.0
     target_tolerance_m: float = 10.0
     vertical_tolerance_m: float = 10.0
+    range_sigma_m: float = .10
+    height_datum_sigma_m: float = .10
+    range_calibration_sigma_m: float = .03
+    camera_calibration_sigma_m: float = .03
+    attitude_sigma_deg: float = .01
+    timing_sigma_s: float = .005
+    map_latency_s: float = .10
+    motion_interval_s: float = .5
+    range_interval_s: float = .5
     seed: int = 42
 
     @property
@@ -200,12 +209,18 @@ def simulate(s):
     velocity_choice = min(velocity_choices) if velocity_choices else None
 
     # Observation cadence stays fixed when the horizon or map-fix interval changes.
-    regular_times = set(np.arange(0, s.elapsed_s + 1e-8, 2).tolist())
+    if min(s.motion_interval_s, s.range_interval_s) <= 0 or min(s.range_sigma_m, s.height_datum_sigma_m) <= 0:
+        raise ValueError("Observation intervals and range/datum uncertainty must be positive")
+    def cadence(interval):
+        return set(np.round(np.arange(0, s.elapsed_s + 1e-8, interval), 8).tolist())
+    regular_times = cadence(2.0)  # GNSS/barometer cadence retained
+    motion_times = cadence(s.motion_interval_s)
+    range_times = cadence(s.range_interval_s)
     last_map_time = max(0.0, s.elapsed_s - s.fix_cutoff_s)
     map_times = set()
     if s.map_available and qualities["Georeferenced image match"] >= s.quality_threshold:
-        map_times = set(np.arange(0, last_map_time + 1e-8, s.map_interval_s).tolist())
-    times = regular_times | map_times | {s.elapsed_s}
+        map_times = {t for t in cadence(s.map_interval_s) if t <= last_map_time + 1e-8}
+    times = regular_times | motion_times | range_times | map_times | {s.elapsed_s}
     if 0 < s.gps_outage_s < s.elapsed_s and s.gps == "Outage after launch":
         times.add(s.gps_outage_s)
     history, events = [], []
@@ -217,6 +232,12 @@ def simulate(s):
     selected_counts = {row["Source"]: 0 for row in rows}
     selected_counts["GNSS"] = 0
     previous_time = 0.0
+    peaks = []
+    def bounds(t):
+        gap = max(0., t - last_absolute)
+        reserve = .005 * s.speed_mps * gap / max(.15, qualities[velocity_choice[1]]) if velocity_choice else 0.
+        return (sqrt(-2 * np.log(.05)) * sqrt(max(0., covariance[0, 0], absolute_floor**2 if latest_fix != "Initial alignment" else 0.) + reserve**2),
+                1.95996398454 * sqrt(max(0., vertical[0, 0])))
     for t in sorted(times):
         dt = t - previous_time
         if dt > 0:
@@ -228,8 +249,11 @@ def simulate(s):
                 qv *= 100
             vertical = fv @ vertical @ fv.T + qv
         previous_time = t
+        before_h, before_v = bounds(t)
+        peaks.append({"Time (s)": t, "Horizontal 95% radius (m)": before_h,
+                      "Vertical 95% half-width (m)": before_v, "Phase": "Before update"})
         regular_observation = t in regular_times
-        if velocity_choice and regular_observation:
+        if velocity_choice and t in motion_times:
             covariance, _ = measurement_update(covariance, 1, velocity_choice[0]**2)
             selected_counts[velocity_choice[1]] += 1
         if s.ins and regular_observation:
@@ -243,7 +267,12 @@ def simulate(s):
             observations.append(("GNSS", 1.5**2, .8, residual))
         if s.map_available and qualities["Georeferenced image match"] >= s.quality_threshold and t in map_times:
             image_sigma = max(.15, s.ground_sample_m * 2) / qualities["Georeferenced image match"]
-            variance = image_sigma**2 + s.map_sigma_m**2
+            geometry_sigma = s.altitude_m * radians(s.attitude_sigma_deg)
+            # Residual timestamp error and compensated processing age have different effects.
+            timing_sigma = s.speed_mps * s.timing_sigma_s
+            age_sigma = (velocity_choice[0] * s.map_latency_s if velocity_choice else s.speed_mps * s.map_latency_s)
+            variance = (image_sigma**2 + s.map_sigma_m**2 + s.camera_calibration_sigma_m**2
+                        + geometry_sigma**2 + timing_sigma**2 + age_sigma**2)
             # Retain observation quality conservatively in the repeated-fix floor.
             observations.append(("Georeferenced image match", variance, sqrt(variance), s.map_fault_m))
         candidates = []
@@ -273,21 +302,27 @@ def simulate(s):
         if regular_observation and qualities["Barometer"] >= s.quality_threshold:
             vertical = floored_update(vertical, 0, 2.0**2, 1.5)
             selected_counts["Barometer"] += 1
-        if regular_observation and qualities["LiDAR altimeter"] >= s.quality_threshold:
-            range_noise = .15 / qualities["LiDAR altimeter"]
-            vertical = floored_update(vertical, 0, range_noise**2 + 1.0, sqrt(range_noise**2 + 1.0))
+        if t in range_times and qualities["LiDAR altimeter"] >= s.quality_threshold:
+            range_noise = s.range_sigma_m / qualities["LiDAR altimeter"]
+            range_variance = range_noise**2 + s.height_datum_sigma_m**2 + s.range_calibration_sigma_m**2
+            vertical = floored_update(vertical, 0, range_variance, sqrt(range_variance))
             selected_counts["LiDAR altimeter"] += 1
         gap = t - last_absolute
         odometry_reserve = 0.0
         if velocity_choice:
             odometry_reserve = .005 * s.speed_mps * gap / max(.15, qualities[velocity_choice[1]])
-        sigma = sqrt(max(0, covariance[0, 0]) + odometry_reserve**2)
+        sigma = sqrt(max(0, covariance[0, 0], absolute_floor**2 if latest_fix != "Initial alignment" else 0.) + odometry_reserve**2)
         radius = sqrt(-2 * np.log(.05)) * sigma
         vertical_95 = 1.95996398454 * sqrt(max(0, vertical[0, 0]))
         history.append({"Time (s)": round(t, 6), "Distance (mi)": s.speed_mps * t / 1609.344,
                         "Horizontal 95% radius (m)": radius, "Vertical 95% half-width (m)": vertical_95,
                         "Seconds since absolute fix": gap, "Assurance valid": credible})
+        after_h, after_v = bounds(t)
+        peaks.append({"Time (s)": t, "Horizontal 95% radius (m)": after_h,
+                      "Vertical 95% half-width (m)": after_v, "Phase": "After update"})
     h = pd.DataFrame(history)
+    peak_history = pd.DataFrame(peaks)
+    settled = peak_history[peak_history["Time (s)"] >= min(30., s.elapsed_s)]
     end = h.iloc[-1]
     rows.append({"Source": "GNSS", "Quality index": 100.0 if gps_state in ("Accepted", "Eligible, not selected") else 0.0,
                  "Status": gps_state, "Contribution / reason": s.gps})
@@ -296,7 +331,11 @@ def simulate(s):
         if row["Source"] != "GNSS" and row["Status"] == "Accepted":
             row["Status"] = "Used" if row["Updates used"] else "Eligible, not selected"
     probability = -np.expm1(-s.target_tolerance_m**2 / (2 * sigma**2))
-    return {"history": h, "sensors": pd.DataFrame(rows), "events": pd.DataFrame(events),
+    return {"history": h, "peak_history": peak_history,
+            "worst_horizontal_m": float(peak_history["Horizontal 95% radius (m)"].max()),
+            "worst_vertical_m": float(peak_history["Vertical 95% half-width (m)"].max()),
+            "settled_horizontal_m": float(settled["Horizontal 95% radius (m)"].max()),
+            "settled_vertical_m": float(settled["Vertical 95% half-width (m)"].max()), "sensors": pd.DataFrame(rows), "events": pd.DataFrame(events),
             "radius_m": float(end["Horizontal 95% radius (m)"]), "vertical_m": float(end["Vertical 95% half-width (m)"]),
             "within_vertical_tolerance": erf(s.vertical_tolerance_m / (sqrt(2) * sqrt(vertical[0, 0]))),
             "within_tolerance": float(probability) if credible else None, "credible": credible,

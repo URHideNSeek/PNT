@@ -46,3 +46,17 @@ def test_main_page_tolerance_sliders():
         else:
             assert result['within_vertical_tolerance'] > .95
             assert any('YES, IN THIS MODEL' in w.value for w in app.success)
+
+
+def test_optimized_preset_buttons():
+    app = AppTest.from_file(str(ROOT / 'app.py'), default_timeout=60).run()
+    for label, light in [('Apply best daylight settings','Day'),('Apply best nighttime settings','Night unlit')]:
+        next(b for b in app.button if b.label == label).click().run()
+        assert not app.exception
+        s=app.session_state['current_scenario']
+        r=app.session_state['current_result']
+        assert s['lighting'] == light
+        assert s['target_tolerance_m'] == 1 and s['vertical_tolerance_m'] == .5
+        assert r['settled_horizontal_m'] < 1 and r['settled_vertical_m'] < .5
+        if light != 'Day':
+            assert s['thermal_reference'] and s['image_width'] == 1280

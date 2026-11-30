@@ -56,7 +56,7 @@ def test_fault_gate_and_accepted_fault_invalidate_assurance():
     updated, accepted = measurement_update(p, 0, 1, 100)
     assert not accepted
     assert np.array_equal(p, updated)
-    fault = simulate(Scenario(gps="Misleading position", gps_fault_m=.2))
+    fault = simulate(Scenario(gps="Misleading position", gps_fault_m=.2, map_available=False))
     assert not fault["credible"]
     assert fault["within_tolerance"] is None
 
@@ -107,7 +107,7 @@ def test_bad_fix_between_endpoints_is_logged_and_invalidates_assurance():
 
 
 def test_unused_fault_candidate_does_not_invalidate_selected_solution():
-    result = simulate(Scenario(gps="Available", map_fault_m=.1, elapsed_s=30))
+    result = simulate(Scenario(gps="Available", map_fault_m=.1, elapsed_s=30, map_sigma_m=3, map_interval_s=2))
     map_events = result["events"].query("Source == 'Georeferenced image match'")
     assert (map_events["Decision"] == "Eligible, not selected").all()
     assert result["credible"]
@@ -174,3 +174,29 @@ def test_propagation_is_invariant_to_splitting_time_step():
     half_f, half_q = propagation_matrices(s, 1, 18, .14)
     assert np.allclose(f, half_f @ half_f)
     assert np.allclose(q, half_f @ half_q @ half_f.T + half_q)
+
+
+def test_peak_bounds_include_pre_update_growth():
+    s = Scenario(elapsed_s=40, map_interval_s=5, range_interval_s=2)
+    r = simulate(s)
+    assert r['settled_horizontal_m'] >= r['radius_m']
+    assert r['settled_vertical_m'] >= r['vertical_m']
+    at_fix = r['peak_history'].query('`Time (s)` == 40')
+    assert at_fix.iloc[0]['Phase'] == 'Before update'
+    assert at_fix.iloc[-1]['Phase'] == 'After update'
+    assert at_fix.iloc[0]['Vertical 95% half-width (m)'] > at_fix.iloc[-1]['Vertical 95% half-width (m)']
+
+
+def test_new_accuracy_budgets_increase_uncertainty():
+    from dataclasses import replace
+    s = Scenario(elapsed_s=40)
+    base = simulate(s)
+    for field in ['camera_calibration_sigma_m','attitude_sigma_deg','timing_sigma_s','map_latency_s']:
+        assert simulate(replace(s, **{field:1.0}))['radius_m'] > base['radius_m']
+    for field in ['range_sigma_m','height_datum_sigma_m','range_calibration_sigma_m']:
+        assert simulate(replace(s, **{field:1.0}))['vertical_m'] > base['vertical_m']
+
+
+def test_new_range_budget_can_meet_half_meter():
+    r = simulate(Scenario(elapsed_s=40,range_interval_s=.5))
+    assert r['settled_vertical_m'] < .5
