@@ -28,6 +28,12 @@ st.caption("Version 0.3.0 · Navigation uncertainty simulator")
 st.write("Explore how motion, altitude, light, and weather affect the observations supporting an aircraft's position estimate.")
 st.warning("ASSUMPTION MODEL · Sensor quality, weather response, and position bounds are illustrative. Calibrate with measured sensor data before using the results for design acceptance.")
 
+with st.container(border=True):
+    st.subheader("From navigation to a safe landing")
+    st.write("Explore AutoLand to see how the same camera, thermal/IR, inertial, and ranging sensor types can support safe landing-site selection, descent, approach, and landing. Study how local observations could tighten aircraft positioning toward centimeter-scale tolerances near the landing surface.")
+    st.caption("Centimeter-scale positioning is a research objective; achievable tolerance depends on sensor configuration, calibration, visibility, and validation. This link opens a separate simulator and does not transfer the current scenario.")
+    st.link_button("Open AutoLand simulator ↗", "https://alands.streamlit.app/")
+
 # Presets are applied before constructing widgets so every visible control reflects them.
 PRESET_KEYS = {"speed_mph":"speed", "altitude_ft":"altitude", "distance_miles":"distance",
     "environment":"environment", "lighting":"lighting", "visibility_m":"visibility",
