@@ -214,3 +214,17 @@ def test_camera_layer_geometry_modality_and_disabled_inputs():
     disabled = layers['Forward visible']
     assert disabled['Source image'].tobytes() == disabled['Scene labels'].tobytes()
     assert layers['Forward thermal']['Source image'].tobytes() != disabled['Source image'].tobytes()
+
+
+def test_separate_thermal_sampling_and_geometry():
+    s=Scenario(elapsed_s=10,visible=False,thermal=True,thermal_reference=True,
+               thermal_image_width=1280,thermal_hfov_deg=32,thermal_exposure_ms=2)
+    before=simulate(s)
+    independent=simulate(replace(s,image_width=640,hfov_deg=110,exposure_ms=20))
+    assert before['radius_m'] == independent['radius_m']
+    assert before['qualities']['Thermal camera'] == independent['qualities']['Thermal camera']
+    degraded=simulate(replace(s,thermal_image_width=320))
+    assert degraded['qualities']['Thermal camera'] < before['qualities']['Thermal camera']
+    layers=views(s,before)['Camera layers']
+    changed=views(replace(s,hfov_deg=110),independent)['Camera layers']
+    assert layers['Forward thermal']['Source image'].tobytes() == changed['Forward thermal']['Source image'].tobytes()

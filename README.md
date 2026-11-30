@@ -1,6 +1,6 @@
 # Navigation Trust Simulator
 
-Streamlit prototype for exploring aircraft speed, altitude, weather, sensor availability, and modeled position uncertainty. Version 0.2.0 uses explicit engineering assumptions. Weather response and observation quality have not been calibrated against hardware or flight measurements.
+Streamlit prototype for exploring aircraft speed, altitude, weather, sensor availability, and modeled position uncertainty. Version 0.3.0 uses explicit engineering assumptions. Weather response and observation quality have not been calibrated against hardware or flight measurements.
 
 ## Run
 
@@ -91,3 +91,11 @@ The main-page requirement sliders cover 0.1–10 m horizontal radius and vertica
 Pre-update and post-update bounds are evaluated at each observation event. The app reports endpoint results, full-run maxima including initialization, and maxima after the first 30 s. Vertical uncertainty is a half-width, not a radius. These are separate marginal 95% bounds. Between-event monotonic growth is assumed for this fixed-condition model; no continuous-time formal bound is claimed.
 
 Run `python optimize.py` to reproduce the bounded optics and sensor-budget study. See [OPTIMIZATION.md](OPTIMIZATION.md) and `optimization_results.json` for all assumptions, results and full presets. Main-page buttons load the best tested daylight and night designs into every corresponding control. Radar alternatives transmit and do not supply absolute fixes. The night optimum is conditional on a compatible thermal reference, ideal contrast and an unvalidated short integration time. The model does not simulate thermal detector integration/noise tradeoffs. More conservative 2–10 ms night integration sensitivity is documented in the study.
+
+## Component-reference baselines (0.3.0)
+
+New app sessions use the clear-weather daylight reference in `sensor_reference.DAY_BASELINE`: 300 ft, 30 mph, five miles, GNSS denied, radar disabled, 4096-pixel visible camera at70deg/2ms, separate1280-pixel32deg/2ms thermal reference,100m range limit,0.15m horizontal map sigma and0.10m surface/datum sigma. Day requirement is1m horizontal /±0.5m vertical; the night button sets1.5m /±0.5m and enables thermal reference compatibility. Modeled settled bounds are about0.759m /±0.255m by day and1.133m /±0.255m at night. These are hypothetical integration budgets referencing commercial components, not vendor guarantees.
+
+The Sensors & input assumptions tab maps every exported scenario field to its hardware candidate or mission/system budget, with current values, performance characteristics, manufacturer sources and NDAA evidence labels. FLIR Boson SX8, LightWare SF20/HA and VOXL2 have reviewed manufacturer claims; remaining exact components are unverified. Neither ITAR-free nor manufacturer location proves NDAA compliance. This is not an NDAA-approved whole-system BOM or an exhaustive best-on-market ranking. Older optimistic results remain explicitly historical and do not load into the baseline buttons.
+
+Visible and thermal acquisition parameters are independent. Legacy model callers may omit the optional thermal fields to retain shared-camera behavior. The0.05m range sigma,0.05deg projection sigma, camera velocity noise and thermal integration are explicit assumptions, not statistically qualified substitutions of manufacturer accuracy limits.

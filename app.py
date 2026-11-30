@@ -7,9 +7,10 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from model import INS_PROFILES, LEVELS, MODEL_VERSION, Scenario, compare, simulate
+from sensor_reference import DAY_BASELINE, NIGHT_BASELINE, CATALOG, input_inventory
 from scene import views
 
-SCENE_VERSION = "0.2.1-per-camera-layers"
+SCENE_VERSION = "0.3.0-commercial-camera-layers"
 
 st.set_page_config(page_title="UR Navigation Lab", page_icon="◈", layout="wide")
 st.markdown("""<style>
@@ -23,7 +24,7 @@ h1,h2,h3 {color:#102c47;}
 </style>""", unsafe_allow_html=True)
 
 st.title("Navigation trust lab")
-st.caption("Version 0.2.1 · Navigation uncertainty simulator")
+st.caption("Version 0.3.0 · Navigation uncertainty simulator")
 st.write("Explore how motion, altitude, light, and weather affect the observations supporting an aircraft's position estimate.")
 st.warning("ASSUMPTION MODEL · Sensor quality, weather response, and position bounds are illustrative. Calibrate with measured sensor data before using the results for design acceptance.")
 
@@ -37,6 +38,7 @@ PRESET_KEYS = {"speed_mph":"speed", "altitude_ft":"altitude", "distance_miles":"
     "thermal_reference":"thermal_reference", "map_sigma_m":"map_sigma", "map_interval_s":"map_interval",
     "fix_cutoff_s":"cutoff", "quality_threshold":"threshold", "image_width":"image_width",
     "hfov_deg":"fov", "exposure_ms":"exposure", "thermal_contrast":"thermal_contrast",
+    "thermal_image_width":"thermal_image_width", "thermal_hfov_deg":"thermal_fov", "thermal_exposure_ms":"thermal_exposure",
     "lidar_max_m":"lidar_max", "visual_velocity_sigma":"visual_velocity", "radar_velocity_sigma":"radar_velocity",
     "initial_position_m":"position", "initial_velocity_mps":"velocity", "initial_tilt_deg":"tilt",
     "accel_bias_ug":"accel", "gyro_bias_dph":"gyro", "gyro_arw":"arw", "map_fault_m":"map_fault",
@@ -51,24 +53,21 @@ def apply_design(settings):
             st.session_state[key] = settings[field]
     st.session_state["progress"] = 100
 
+st.caption("Defaults: clear-weather daylight component-reference baseline; 1 m horizontal / ±0.5 m vertical targets. Sensor references and unverified integration assumptions are documented in the Sensors & input assumptions tab.")
+day_button, night_button = st.columns(2)
+day_button.button("Apply daylight baseline", on_click=apply_design, args=(DAY_BASELINE.to_dict(),))
+night_button.button("Apply nighttime baseline", on_click=apply_design, args=(NIGHT_BASELINE.to_dict(),))
+st.caption("Night baseline uses a 1.5 m horizontal / ±0.5 m vertical target and requires compatible thermal reference matching. Both baselines disable radar and assume a 100 m rangefinder.")
 optimization_path = Path(__file__).with_name("optimization_results.json")
 if optimization_path.exists():
     designs = json.loads(optimization_path.read_text())
-    st.caption("Starting configuration: optimized clear-weather daylight design. Best tested settings assume transmitting radar and the accuracy budgets shown in the controls.")
-    with st.expander("Daylight and nighttime optimized settings"):
-        st.caption("Bounded design study: 5 miles at 30 mph; suburban; clear; visibility 10 km; GNSS denied. These are assumed sensor capabilities. Best is within the tested grid, not a proven hardware optimum.")
-        table = []
-        for item in designs["best"]:
-            table.append({"Light": item["lighting"], "Budget": item["tier"], "Altitude (ft)": item["altitude_ft"], "Active radar": item["settings"]["radar"],
-                "Worst horizontal 95% after 30 s (m)": round(item["worst_after_30s_horizontal_m"],3),
-                "Worst height 95% after 30 s (±m)": round(item["worst_after_30s_vertical_m"],3)})
+    with st.expander("Earlier optimistic design study — not the defaults"):
+        st.caption("Historical v0.2.0 study with optimistic, unvalidated budgets. These results are not a qualified commercial sensor configuration or the active baseline.")
+        table = [{"Light": i["lighting"], "Budget": i["tier"], "Altitude (ft)": i["altitude_ft"],
+                  "Horizontal 95% after 30 s (m)": round(i["worst_after_30s_horizontal_m"],3),
+                  "Height 95% after 30 s (±m)": round(i["worst_after_30s_vertical_m"],3)} for i in designs["best"]]
         st.dataframe(pd.DataFrame(table), hide_index=True, width="stretch")
-        day_button, night_button = st.columns(2)
-        for column, light, label in [(day_button,"Day","Apply best daylight settings"),(night_button,"Night unlit","Apply best nighttime settings")]:
-            design = next(d for d in designs["best"] if d["lighting"] == light and d["tier"] == "Optimistic budget")
-            column.button(label, on_click=apply_design, args=(design["settings"],))
-        st.caption("Best presets enable transmitting radar; passive alternatives are included in the download. Night preset requires a compatible thermal reference, 1280-pixel thermal imagery and ideal thermal contrast. Its short integration time is an unvalidated model optimum; noise versus integration time is not modeled. Day uses 3840-pixel visible imagery. Full-run startup bounds are larger than settled bounds.")
-        st.download_button("Download complete optimization study", json.dumps(designs, indent=2), "optimization_results.json", "application/json")
+        st.download_button("Download earlier optimization study", json.dumps(designs,indent=2), "optimization_results.json", "application/json")
 
 with st.sidebar:
     st.header("Scenario controls")
@@ -137,7 +136,7 @@ with st.sidebar:
         thermal = st.checkbox("Thermal / LWIR camera", True, key="thermal",
             help='Enable the thermal/LWIR camera for relative-motion aiding. Absolute thermal map updates also require a compatible reference or validated cross-modal matcher. Disabling thermal removes its observations.',
         )
-        radar = st.checkbox("Active radar · transmission enabled", True, key="radar",
+        radar = st.checkbox("Active radar · transmission enabled", False, key="radar",
             help='Enable transmitting radar and its assumed velocity observations. It may improve relative motion when camera aiding is weak. This version does not provide absolute radar map fixes.',
         )
         lidar = st.checkbox("Downward LiDAR altimeter", True, key="lidar",
@@ -156,10 +155,10 @@ with st.sidebar:
         reference_snow = st.checkbox("Reference imagery also shows snow", False, key="reference_snow", disabled=not map_available,
             help='Indicate whether the reference imagery shows snow-covered ground. Matching reference and current cover avoids the additional snow-mismatch penalty. This setting applies only to map matching.',
         )
-        map_sigma = st.number_input("Map registration uncertainty, 1σ per axis (m)", .01, 100., 0.05, step=.01, key="map_sigma", disabled=not map_available,
+        map_sigma = st.number_input("Map registration uncertainty, 1σ per axis (m)", .01, 100., 0.15, step=.01, key="map_sigma", disabled=not map_available,
             help='One-standard-deviation uncertainty in map georegistration, per horizontal axis, in meters. Larger values limit the accuracy of absolute image fixes even when the visual match looks strong.',
         )
-        map_interval = st.slider("Nominal map-fix interval (s)", .2, 120., 0.2, step=.2, key="map_interval", disabled=not map_available,
+        map_interval = st.slider("Nominal map-fix interval (s)", .2, 120., 1.0, step=.2, key="map_interval", disabled=not map_available,
             help='Nominal seconds between attempted absolute image-map fixes. Updates occur at the exact selected interval when image quality is sufficient and fixes have not been withheld.',
         )
         cutoff_max = min(600, max(1, int(elapsed)))
@@ -172,37 +171,43 @@ with st.sidebar:
             help='Minimum assumed source quality on a zero-to-one scale for eligibility. Raising it rejects more low-quality observations. The quality score is a heuristic, not a calibrated probability of detection.',
         )
     with st.expander("Camera and ranging assumptions"):
-        image_width = st.selectbox("Camera width (pixels)", [640,1280,1920,3840], index=3, key="image_width", disabled=not visible and not thermal,
+        image_width = st.selectbox("Visible camera width (pixels)", [640,1280,1920,3840,4096], index=4, key="image_width", disabled=not visible,
             help='Horizontal camera sampling in pixels. More pixels reduce ground distance per pixel for a fixed altitude and field of view. The selected sampling also affects the displayed image detail.',
         )
-        fov = st.slider("Horizontal field of view (degrees)", 30, 110, 110, key="fov", disabled=not visible and not thermal,
+        fov = st.slider("Visible horizontal field of view (degrees)", 30, 110, 70, key="fov", disabled=not visible,
             help='Horizontal camera field of view in degrees. A wider angle shows more ground but spreads the same pixels across a larger footprint, affecting sampling and motion blur.',
         )
-        exposure = st.slider("Exposure / integration time (ms)", .1, 40., 2.0, .1, key="exposure", disabled=not visible and not thermal,
-            help='Camera exposure or integration interval in milliseconds. Longer exposure changes visible brightness and increases motion smear when the aircraft moves. The same interval is used for the illustrative camera blur calculation.',
+        exposure = st.slider("Visible exposure time (ms)", .1, 40., 2.0, .1, key="exposure", disabled=not visible,
+            help='Camera exposure or integration interval in milliseconds. Longer exposure changes visible brightness and increases motion smear when the aircraft moves. Thermal integration is controlled separately.',
         )
-        thermal_contrast = st.slider("Thermal contrast assumption", .05, 1., 1.0, .05, key="thermal_contrast", disabled=not thermal,
+        thermal_image_width = st.selectbox("Thermal camera width (pixels)", [320,640,1280,1920,3840], index=2, key="thermal_image_width", disabled=not thermal,
+            help="Separate thermal sampling. Reference Boson SX8 is 1280 pixels wide. Larger settings are custom hypothetical capabilities, not verified for this camera.")
+        thermal_fov = st.slider("Thermal horizontal field of view (degrees)", 10, 110, 32, key="thermal_fov", disabled=not thermal,
+            help="Thermal lens field of view. The referenced Boson SX8 SKU has 32° HFOV. Other values require a different verified lens or camera.")
+        thermal_exposure = st.slider("Thermal integration assumption (ms)", .1, 40., 2.0, .1, key="thermal_exposure", disabled=not thermal,
+            help="Thermal integration interval for the illustrative blur model. 2 ms is an assumed operating point; detector noise versus integration time is not modeled and this is not a verified vendor integration setting.")
+        thermal_contrast = st.slider("Thermal contrast assumption", .05, 1., 0.7, .05, key="thermal_contrast", disabled=not thermal,
             help='Assumed distinguishability of thermal features on a zero-to-one scale. Lower contrast reduces thermal image detail and observation quality. This is an illustrative parameter rather than a measured temperature difference.',
         )
-        lidar_max = st.number_input("Selected LiDAR maximum range (m)", 5., 1000., 400., step=10., key="lidar_max", disabled=not lidar,
+        lidar_max = st.number_input("Selected LiDAR maximum range (m)", 5., 1000., 100.0, step=10., key="lidar_max", disabled=not lidar,
             help='Maximum usable range of the selected downward LiDAR in meters. The range source is rejected above this height; weather and window quality can also make it unusable below the limit.',
         )
-        visual_velocity = st.number_input("Visual velocity noise at quality 1, 1σ (m/s)", .01, 5., 0.01, step=.01, key="visual_velocity", disabled=not visible and not thermal,
+        visual_velocity = st.number_input("Visual velocity noise at quality 1, 1σ (m/s)", .01, 5., 0.05, step=.01, key="visual_velocity", disabled=not visible and not thermal,
             help='One-standard-deviation velocity noise in meters per second at source quality one. Actual modeled noise increases as image quality falls. Thermal uses an additional factor of 1.5. It affects position only when camera motion aiding is selected.',
         )
-        radar_velocity = st.number_input("Radar velocity noise at quality 1, 1σ (m/s)", .01, 5., 0.01, step=.01, key="radar_velocity", disabled=not radar,
+        radar_velocity = st.number_input("Radar velocity noise at quality 1, 1σ (m/s)", .01, 5., 0.15, step=.01, key="radar_velocity", disabled=not radar,
             help='One-standard-deviation radar velocity noise in meters per second at quality one. Actual modeled noise increases as radar quality falls. Applies when radar is enabled and its velocity observation is selected.',
         )
     with st.expander("Accuracy budgets and update rates"):
-        range_sigma = st.number_input('Range noise at quality 1, 1σ (m)', 0.01, 2.0, 0.03, step=0.01, format="%.3f", key='range_sigma', disabled=not lidar, help='Random range uncertainty before weather-quality scaling. Sensor accuracy must be measured at the actual range and target reflectivity.')
-        height_datum = st.number_input('Surface elevation / datum uncertainty, 1σ (m)', 0.01, 5.0, 0.05, step=0.01, format="%.3f", key='height_datum', disabled=not lidar, help='Combined uncertainty of mapped surface elevation and vertical datum alignment. A range return alone cannot determine absolute altitude.')
-        range_calibration = st.number_input('Range calibration uncertainty, 1σ (m)', 0.0, 1.0, 0.01, step=0.01, format="%.3f", key='range_calibration', disabled=not lidar, help='Residual systematic ranging and mounting calibration error. Retained in the vertical observation floor.')
-        camera_calibration = st.number_input('Camera/map calibration uncertainty, 1σ (m)', 0.0, 1.0, 0.02, step=0.01, format="%.3f", key='camera_calibration', disabled=not map_available, help='Horizontal residual calibration error beyond map registration and image sampling. Retained per axis.')
-        attitude_accuracy = st.number_input('Attitude/boresight uncertainty, 1σ (deg)', 0.0, 1.0, 0.005, step=0.001, format="%.3f", key='attitude_accuracy', disabled=not map_available, help='Residual angular projection error, converted to horizontal uncertainty using altitude × angle in radians. Separate from initial INS tilt.')
-        timing_accuracy = st.number_input('Residual timestamp uncertainty, 1σ (s)', 0.0, 1.0, 0.002, step=0.001, format="%.3f", key='timing_accuracy', disabled=not map_available, help='Residual synchronization uncertainty after compensation. Horizontal uncertainty contribution is groundspeed × timestamp uncertainty.')
-        map_latency = st.number_input('Compensated map-processing age (s)', 0.0, 5.0, 0.05, step=0.05, format="%.3f", key='map_latency', disabled=not map_available, help='Approximate compensated fix-age uncertainty uses velocity noise × age. This is not a delayed-state estimator. Without velocity aiding the model uses speed × age.')
-        motion_interval = st.number_input('Motion observation interval (s)', 0.1, 10.0, 0.2, step=0.1, format="%.3f", key='motion_interval', disabled=not visible and not thermal and not radar, help='Interval for accepted camera/radar velocity candidates. GNSS and barometer keep a separate 2 s cadence.')
-        range_interval = st.number_input('Range observation interval (s)', 0.1, 10.0, 0.1, step=0.1, format="%.3f", key='range_interval', disabled=not lidar, help='Interval between candidate downward-range observations. Shorter intervals reduce vertical growth between observations.')
+        range_sigma = st.number_input('Range noise at quality 1, 1σ (m)', 0.01, 2.0, 0.05, step=0.01, format="%.3f", key='range_sigma', disabled=not lidar, help='Random range uncertainty before weather-quality scaling. Sensor accuracy must be measured at the actual range and target reflectivity.')
+        height_datum = st.number_input('Surface elevation / datum uncertainty, 1σ (m)', 0.01, 5.0, 0.1, step=0.01, format="%.3f", key='height_datum', disabled=not lidar, help='Combined uncertainty of mapped surface elevation and vertical datum alignment. A range return alone cannot determine absolute altitude.')
+        range_calibration = st.number_input('Range calibration uncertainty, 1σ (m)', 0.0, 1.0, 0.03, step=0.01, format="%.3f", key='range_calibration', disabled=not lidar, help='Residual systematic ranging and mounting calibration error. Retained in the vertical observation floor.')
+        camera_calibration = st.number_input('Camera/map calibration uncertainty, 1σ (m)', 0.0, 1.0, 0.05, step=0.01, format="%.3f", key='camera_calibration', disabled=not map_available, help='Horizontal residual calibration error beyond map registration and image sampling. Retained per axis.')
+        attitude_accuracy = st.number_input('Attitude/boresight uncertainty, 1σ (deg)', 0.0, 1.0, 0.05, step=0.001, format="%.3f", key='attitude_accuracy', disabled=not map_available, help='Residual angular projection error, converted to horizontal uncertainty using altitude × angle in radians. Separate from initial INS tilt.')
+        timing_accuracy = st.number_input('Residual timestamp uncertainty, 1σ (s)', 0.0, 1.0, 0.005, step=0.001, format="%.3f", key='timing_accuracy', disabled=not map_available, help='Residual synchronization uncertainty after compensation. Horizontal uncertainty contribution is groundspeed × timestamp uncertainty.')
+        map_latency = st.number_input('Compensated map-processing age (s)', 0.0, 5.0, 0.1, step=0.05, format="%.3f", key='map_latency', disabled=not map_available, help='Approximate compensated fix-age uncertainty uses velocity noise × age. This is not a delayed-state estimator. Without velocity aiding the model uses speed × age.')
+        motion_interval = st.number_input('Motion observation interval (s)', 0.1, 10.0, 0.5, step=0.1, format="%.3f", key='motion_interval', disabled=not visible and not thermal and not radar, help='Interval for accepted camera/radar velocity candidates. GNSS and barometer keep a separate 2 s cadence.')
+        range_interval = st.number_input('Range observation interval (s)', 0.1, 10.0, 0.2, step=0.1, format="%.3f", key='range_interval', disabled=not lidar, help='Interval between candidate downward-range observations. Shorter intervals reduce vertical growth between observations.')
     with st.expander("Initialization and fault injection"):
         position = st.number_input("Initial position uncertainty, 1σ (m)", .01, 100., 1.0, step=.1, key="position",
             help='One-standard-deviation starting position uncertainty in meters. It initializes horizontal and vertical uncertainty before observations are processed. Later aiding may reduce its effect.',
@@ -245,6 +250,7 @@ scenario = Scenario(speed_mph=speed, altitude_ft=altitude, distance_miles=distan
     map_available=map_available, thermal_reference=thermal_reference, map_sigma_m=map_sigma,
     map_interval_s=map_interval, fix_cutoff_s=cutoff, quality_threshold=threshold,
     target_tolerance_m=tolerance, vertical_tolerance_m=vertical_tolerance, hfov_deg=fov, image_width=image_width, exposure_ms=exposure,
+    thermal_image_width=thermal_image_width, thermal_hfov_deg=thermal_fov, thermal_exposure_ms=thermal_exposure,
     thermal_contrast=thermal_contrast, lidar_max_m=lidar_max, visual_velocity_sigma=visual_velocity,
     radar_velocity_sigma=radar_velocity, range_sigma_m=range_sigma, height_datum_sigma_m=height_datum,
     range_calibration_sigma_m=range_calibration, camera_calibration_sigma_m=camera_calibration,
@@ -303,7 +309,7 @@ st.caption(f"{elapsed/60:.1f} min elapsed · {speed * elapsed/3600:.2f} mi trave
 st.write(f"**Worst bounds after the first 30 s (including just before updates):** horizontal **{distance_label(result['settled_horizontal_m'])}** · height **±{distance_label(result['settled_vertical_m'])}**.")
 st.caption(f"Full-run maxima including initialization: horizontal {distance_label(result['worst_horizontal_m'])}; height ±{distance_label(result['worst_vertical_m'])}. Endpoint pass/fail above does not guarantee the tolerance was met throughout the run.")
 
-scene_tab, layers_tab, uncertainty_tab, assumptions_tab = st.tabs(["Scene & sensor views", "Image processing layers", "Position & trust", "Assumptions & exports"])
+scene_tab, layers_tab, uncertainty_tab, assumptions_tab, sensors_tab = st.tabs(["Scene & sensor views", "Image processing layers", "Position & trust", "Assumptions & exports", "Sensors & input assumptions"])
 with scene_tab:
     st.subheader("Ahead of the aircraft")
     st.caption("Procedural scene sampled at the selected altitude. Weather and speed effects are illustrative; the renderer does not calculate sensor detection or drive a computer-vision algorithm.")
@@ -388,5 +394,27 @@ with assumptions_tab:
     st.download_button("Download source quality CSV", result["sensors"].to_csv(index=False), "pnt_source_quality.csv", "text/csv")
     st.download_button("Download trust events CSV", result["events"].to_csv(index=False), "pnt_trust_events.csv", "text/csv")
     st.code(scenario_json, language="json")
+
+with sensors_tab:
+    st.subheader("Sensor references and input assumptions")
+    st.write("The commercial search was a candidate screen, not an NDAA-only shortlist or an exhaustive best-on-market ranking. Manufacturer compliance claims are identified below; unverified does not mean noncompliant. No whole-aircraft NDAA approval is implied.")
+    st.info("Catalog specifications describe candidate hardware. Calibration, map accuracy, motion-estimation accuracy and confidence coverage remain integration assumptions requiring validation. Changing a control does not change a vendor specification.")
+    st.dataframe(pd.DataFrame([{"Role": c["role"], "Make": c["make"], "Model": c["model"],
+        "Published performance": c["performance"], "NDAA evidence": c["status"]} for c in CATALOG]), hide_index=True, width="stretch")
+    for sensor in CATALOG:
+        with st.expander(f"{sensor['role']} · {sensor['make']} {sensor['model']}"):
+            st.write(sensor['performance'])
+            st.write(f"**NDAA evidence:** {sensor['status']}")
+            st.write(f"**Model relationship / limits:** {sensor['limitation']}")
+            st.markdown(f"[Manufacturer source]({sensor['source']})")
+    if scenario.lidar_max_m > 100:
+        st.warning("Selected range exceeds the SF20/HA reference's 100 m envelope. This is a custom range assumption, not that sensor's capability.")
+    if scenario.thermal_image_width > 1280 or scenario.thermal_hfov_deg != 32:
+        st.warning("Selected thermal resolution or optics differ from the referenced Boson SX8 SKU. Treat those settings as a custom, unverified configuration.")
+    st.subheader("Every model input and its current value")
+    inventory = pd.DataFrame(input_inventory(scenario))
+    st.dataframe(inventory, hide_index=True, width="stretch")
+    st.download_button("Download current input-to-sensor mapping", inventory.to_csv(index=False), "input_sensor_mapping.csv", "text/csv")
+    st.caption("Field names match scenario JSON. Mission and weather controls have no sensor make/model; map, calibration, timing and algorithm budgets are labeled separately. Medium INS remains a generic profile, not a VN-110E acceptance specification. Temperature drift, mass and power are not explicitly propagated.")
 
 st.caption("Navigation uncertainty simulator · Engineering sensitivity prototype")

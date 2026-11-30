@@ -48,7 +48,7 @@ def quality(result, source="Visible cameras"):
 # Every entry includes a numerical or source-use expectation, beyond widget state changes.
 CASES = [
     ("speed", 60, {}, "faster"),
-    ("altitude", 1000, {"lidar_max":120.}, "higher"),
+    ("altitude", 1500, {"lidar_max":120.}, "higher"),
     ("distance", 10., {}, "longer"),
     ("progress", 50, {}, "shorter"),
     ("environment", "Open field", {}, "visible_quality_down"),
@@ -77,8 +77,11 @@ CASES = [
     ("tolerance", .5, {}, "tolerance"),
     ("vertical_tolerance", .1, {}, "vertical_tolerance"),
     ("image_width", 640, {}, "sampling"),
-    ("fov", 110, {}, "sampling"),
+    ("fov", 30, {}, "sampling"),
     ("exposure", 20., {}, "exposure"),
+    ("thermal_image_width", 320, {"visible":False,"thermal_reference":True}, "thermal_quality_down"),
+    ("thermal_fov", 110, {"visible":False,"thermal_reference":True}, "thermal_quality_down"),
+    ("thermal_exposure", 40., {"visible":False,"thermal_reference":True}, "thermal_quality_down"),
     ("thermal_contrast", .1, {"visible":False,"thermal_reference":True}, "thermal_contrast"),
     ("lidar_max", 50., {}, "lidar_range"),
     ("visual_velocity", 1., {"map_available":False}, "radius_up"),
@@ -172,6 +175,8 @@ def test_each_input_effect(key, value, settings, expectation):
     elif expectation == "exposure":
         assert after["smear_px"] > before["smear_px"]
         assert quality(after) < quality(before)
+    elif expectation == "thermal_quality_down":
+        assert quality(after, "Thermal camera") < quality(before, "Thermal camera")
     elif expectation == "thermal_contrast":
         assert quality(after, "Thermal camera") < quality(before, "Thermal camera")
         assert after["last_fix"] == "Initial alignment"

@@ -1,4 +1,5 @@
 """Procedural pinhole scene and illustrative sensor views. No image inference."""
+from dataclasses import replace
 from math import cos, exp, radians, sin, tan
 
 import numpy as np
@@ -176,14 +177,19 @@ def views(s, result):
     forward, labels, landmarks = render_base(s)
     down, down_labels, down_landmarks = render_base(s, True)
     visible = weather(forward, labels, s)
-    thermal = weather(forward, labels, s, True)
+    thermal_s = replace(s, image_width=s.thermal_image_width or s.image_width,
+        hfov_deg=s.thermal_hfov_deg or s.hfov_deg,
+        exposure_ms=s.thermal_exposure_ms if s.thermal_exposure_ms is not None else s.exposure_ms)
+    thermal_forward_base, thermal_labels, thermal_landmarks = render_base(thermal_s)
+    thermal_down_base, thermal_down_labels, thermal_down_landmarks = render_base(thermal_s, True)
+    thermal = weather(thermal_forward_base, thermal_labels, thermal_s, True)
     nadir = weather(down, down_labels, s)
-    thermal_down = weather(down, down_labels, s, True)
+    thermal_down = weather(thermal_down_base, thermal_down_labels, thermal_s, True)
     camera_layers = {
         "Forward visible": image_layers(visible, labels, landmarks, result["qualities"]["Visible cameras"], s.visible, s.quality_threshold),
         "Downward visible": image_layers(nadir, down_labels, down_landmarks, result["qualities"]["Visible cameras"], s.visible, s.quality_threshold),
-        "Forward thermal": image_layers(thermal, labels, landmarks, result["qualities"]["Thermal camera"], s.thermal, s.quality_threshold),
-        "Downward thermal (simulated viewpoint)": image_layers(thermal_down, down_labels, down_landmarks, result["qualities"]["Thermal camera"], s.thermal, s.quality_threshold),
+        "Forward thermal": image_layers(thermal, thermal_labels, thermal_landmarks, result["qualities"]["Thermal camera"], s.thermal, s.quality_threshold),
+        "Downward thermal (simulated viewpoint)": image_layers(thermal_down, thermal_down_labels, thermal_down_landmarks, result["qualities"]["Thermal camera"], s.thermal, s.quality_threshold),
     }
     # Retain the legacy downward-layer products for existing consumers.
     legacy = camera_layers["Downward visible" if s.visible or not s.thermal else "Downward thermal (simulated viewpoint)"]

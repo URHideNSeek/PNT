@@ -50,16 +50,16 @@ def test_main_page_tolerance_sliders():
 
 def test_optimized_preset_buttons():
     app = AppTest.from_file(str(ROOT / 'app.py'), default_timeout=60).run()
-    for label, light in [('Apply best daylight settings','Day'),('Apply best nighttime settings','Night unlit')]:
+    for label, light in [('Apply daylight baseline','Day'),('Apply nighttime baseline','Night unlit')]:
         next(b for b in app.button if b.label == label).click().run()
         assert not app.exception
         s=app.session_state['current_scenario']
         r=app.session_state['current_result']
         assert s['lighting'] == light
-        assert s['target_tolerance_m'] == 1 and s['vertical_tolerance_m'] == .5
-        assert r['settled_horizontal_m'] < 1 and r['settled_vertical_m'] < .5
+        assert s['target_tolerance_m'] == (1 if light == 'Day' else 1.5) and s['vertical_tolerance_m'] == .5
+        assert r['settled_horizontal_m'] < s['target_tolerance_m'] and r['settled_vertical_m'] < .5
         if light != 'Day':
-            assert s['thermal_reference'] and s['image_width'] == 1280
+            assert s['thermal_reference'] and s['thermal_image_width'] == 1280
 
 
 def test_processing_camera_selector_and_disabled_source():
@@ -75,3 +75,18 @@ def test_processing_camera_selector_and_disabled_source():
     app.selectbox(key='processing_camera').select('Forward thermal').run()
     assert not app.exception
     assert not any('Selected camera is disabled' in c.value for c in app.info)
+
+
+def test_sensor_tab_defaults_and_full_input_inventory():
+    from sensor_reference import DAY_BASELINE, NIGHT_BASELINE, input_inventory, CATALOG
+    app = AppTest.from_file(str(ROOT / 'app.py'), default_timeout=60).run()
+    assert not app.exception
+    assert app.session_state['current_scenario'] == DAY_BASELINE.to_dict()
+    assert any(t.label == 'Sensors & input assumptions' for t in app.tabs)
+    rows = input_inventory(DAY_BASELINE)
+    assert {r['Input'] for r in rows} == set(DAY_BASELINE.to_dict())
+    assert any(c['model']=='SF20/HA' and '848' in c['status'] for c in CATALOG)
+    assert all('not verified' in c['status'] for c in CATALOG if c['make'] in ['Basler','VectorNav'])
+    next(b for b in app.button if b.label=='Apply nighttime baseline').click().run()
+    assert not app.exception
+    assert app.session_state['current_scenario'] == NIGHT_BASELINE.to_dict()

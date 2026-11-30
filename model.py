@@ -5,7 +5,7 @@ from math import erf, exp, radians, sqrt, tan
 import numpy as np
 import pandas as pd
 
-MODEL_VERSION = "0.2.0-error-budgets"
+MODEL_VERSION = "0.3.0-commercial-references"
 LEVELS = {"None": 0.0, "Low": 0.25, "Medium": 0.6, "High": 1.0}
 # These are generic sensitivity profiles, not vendor performance predictions.
 INS_PROFILES = {
@@ -58,6 +58,9 @@ class Scenario:
     hfov_deg: float = 70.0
     image_width: int = 1280
     exposure_ms: float = 2.0
+    thermal_image_width: int | None = None
+    thermal_hfov_deg: float | None = None
+    thermal_exposure_ms: float | None = None
     thermal_contrast: float = 0.7
     map_fault_m: float = 0.0
     gps_fault_m: float = 100.0
@@ -86,6 +89,10 @@ class Scenario:
     def ground_sample_m(self):
         return 2 * self.altitude_m * tan(radians(self.hfov_deg / 2)) / self.image_width
 
+    @property
+    def thermal_ground_sample_m(self):
+        return 2 * self.altitude_m * tan(radians((self.thermal_hfov_deg or self.hfov_deg) / 2)) / (self.thermal_image_width or self.image_width)
+
     def to_dict(self):
         return asdict(self)
 
@@ -108,9 +115,11 @@ def sensor_observations(s):
     visible_q = terrain * illumination * visible_transmission * (1 - .55 * rain) * (1 - .7 * snow)
     visible_q *= window * cover * resolution / sqrt(1 + smear**2)
     visible_q *= .85 if s.overcast else 1.0
+    thermal_smear = s.speed_mps * (s.thermal_exposure_ms if s.thermal_exposure_ms is not None else s.exposure_ms) / 1000 / s.thermal_ground_sample_m
+    thermal_resolution = min(1.0, .12 / s.thermal_ground_sample_m)
     thermal_q = terrain * s.thermal_contrast * thermal_transmission * (1 - .4 * rain) * (1 - .55 * snow)
-    thermal_q *= window * (.7 if s.ground_snow else 1.0) * min(1.0, resolution * .65)
-    thermal_q /= sqrt(1 + (.5 * smear)**2)
+    thermal_q *= window * (.7 if s.ground_snow else 1.0) * min(1.0, thermal_resolution * .65)
+    thermal_q /= sqrt(1 + (.5 * thermal_smear)**2)
     radar_q = terrain * (1 - .25 * rain) * (1 - .18 * snow) * min(1.0, 200 / s.altitude_m)
     lidar_q = exp(-3.912 * s.altitude_m / s.visibility_m) * (1 - .65 * rain) * (1 - .75 * snow) * window
     if s.altitude_m > s.lidar_max_m:
@@ -266,7 +275,9 @@ def simulate(s):
             residual = s.gps_fault_m if s.gps == "Misleading position" else 0.0
             observations.append(("GNSS", 1.5**2, .8, residual))
         if s.map_available and qualities["Georeferenced image match"] >= s.quality_threshold and t in map_times:
-            image_sigma = max(.15, s.ground_sample_m * 2) / qualities["Georeferenced image match"]
+            thermal_match = s.thermal_reference and qualities["Thermal camera"] > qualities["Visible cameras"]
+            match_gsd = s.thermal_ground_sample_m if thermal_match else s.ground_sample_m
+            image_sigma = max(.15, match_gsd * 2) / qualities["Georeferenced image match"]
             geometry_sigma = s.altitude_m * radians(s.attitude_sigma_deg)
             # Residual timestamp error and compensated processing age have different effects.
             timing_sigma = s.speed_mps * s.timing_sigma_s
