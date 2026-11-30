@@ -9,6 +9,8 @@ import streamlit as st
 from model import INS_PROFILES, LEVELS, MODEL_VERSION, Scenario, compare, simulate
 from scene import views
 
+SCENE_VERSION = "0.2.1-per-camera-layers"
+
 st.set_page_config(page_title="UR Navigation Lab", page_icon="◈", layout="wide")
 st.markdown("""<style>
 .stApp {background: #f4f7fb;}
@@ -21,7 +23,7 @@ h1,h2,h3 {color:#102c47;}
 </style>""", unsafe_allow_html=True)
 
 st.title("Navigation trust lab")
-st.caption("Version 0.2.0 · Navigation uncertainty simulator")
+st.caption("Version 0.2.1 · Navigation uncertainty simulator")
 st.write("Explore how motion, altitude, light, and weather affect the observations supporting an aircraft's position estimate.")
 st.warning("ASSUMPTION MODEL · Sensor quality, weather response, and position bounds are illustrative. Calibrate with measured sensor data before using the results for design acceptance.")
 
@@ -254,13 +256,13 @@ def calculate(s, model_version):
     return simulate(s)
 
 @st.cache_data(show_spinner=False, max_entries=16)
-def render(s, qualities, smear, model_version):
+def render(s, qualities, smear, model_version, scene_version):
     return views(s, {"qualities": qualities, "smear_px": smear})
 
 if not ins:
     st.info("INS disabled · diagnostic case assumes independently supplied metric visual/radar velocity and separate aircraft stabilization. A monocular camera requires a source of metric scale.")
 result = calculate(scenario, MODEL_VERSION)
-images = render(scenario, result["qualities"], result["smear_px"], MODEL_VERSION)
+images = render(scenario, result["qualities"], result["smear_px"], MODEL_VERSION, SCENE_VERSION)
 # Retain the exact normal-entry result for UI regression tests and reproducibility.
 st.session_state["current_scenario"] = scenario.to_dict()
 st.session_state["current_result"] = result
@@ -317,12 +319,21 @@ with scene_tab:
     st.write(f"Ground sampling at nadir · **{scenario.ground_sample_m * 100:.1f} cm/pixel**. Exposure motion smear at nadir · **{result['smear_px']:.2f} pixels**.")
     st.write(f"LiDAR · **{'usable range assumption' if result['qualities']['LiDAR altimeter'] >= threshold else 'unavailable or rejected'}** at {scenario.altitude_m:.1f} m AGL; selected maximum {lidar_max:.0f} m. Barometer · **{'enabled' if barometer else 'disabled'}**.")
 with layers_tab:
-    st.subheader("One image, linked evidence layers")
-    st.caption("These example layers use the generated scene's known labels. Feature extraction, semantic inference, measured optical flow, and actual map retrieval are future adapters.")
-    for names in [("Visible downward", "Edge features"), ("Scene labels", "Candidate tracks")]:
+    st.subheader("Camera image and processing layers")
+    camera = st.selectbox("Camera view", list(images["Camera layers"]), key="processing_camera",
+        help="Select the camera viewpoint and modality. All four panels use that source and its geometry. A disabled source shows placeholders. The downward thermal option is a simulated viewpoint, not an additional declared onboard camera.")
+    is_thermal = "thermal" in camera
+    enabled = thermal if is_thermal else visible
+    if not enabled:
+        st.info("Selected camera is disabled. Enable its sensor in the sidebar or select another camera.")
+    if camera == "Downward thermal (simulated viewpoint)":
+        st.caption("Simulated downward thermal viewpoint; availability on an aircraft requires suitable camera mounting or another thermal camera.")
+    st.caption(f"Selected source: {camera}. Edges use this rendered image; scene labels and candidate tracks use the matching synthetic geometry. Labels are ground truth, not visibility-filtered semantic detections; tracks are candidate markers, not measured optical flow.")
+    selected_layers = images["Camera layers"][camera]
+    for names in [("Source image", "Edge features"), ("Scene labels", "Candidate tracks")]:
         columns = st.columns(2)
         for column, name in zip(columns, names):
-            column.image(images[name], caption=name, width="stretch")
+            column.image(selected_layers[name], caption=f"{camera} · {name}", width="stretch")
     st.write("Scene colors · ground green · roads gray · buildings tan · trees dark green · sky blue.")
     st.dataframe(pd.DataFrame([
         ["Image validity", "Timestamps, exposure, blur, window state", "Quality mask / reject"],

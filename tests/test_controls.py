@@ -203,7 +203,7 @@ def test_every_input_is_covered_and_contextual_controls_are_disabled():
     assert widget(app, "distance").disabled
     change(app, "gps", "Outage after launch")
     keys |= {w.key for kind in WIDGET_TYPES for w in getattr(app, kind)}
-    assert keys == {row[0] for row in CASES}
+    assert keys - {"processing_camera"} == {row[0] for row in CASES}
     assert widget(app, "accel").disabled
     assert widget(app, "gyro").disabled
     assert widget(app, "arw").disabled

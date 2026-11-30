@@ -92,7 +92,8 @@ def test_rendering_is_reproducible_and_changes_with_conditions():
     dark = views(replace(s, lighting="Night unlit"), r)
     assert a["Visible forward"].tobytes() == b["Visible forward"].tobytes()
     assert a["Visible forward"].tobytes() != dark["Visible forward"].tobytes()
-    assert all(i.size == (960, 540) for i in a.values())
+    assert all(i.size == (960, 540) for k, i in a.items() if k != "Camera layers")
+    assert all(i.size == (960, 540) for camera in a["Camera layers"].values() for i in camera.values())
 
 
 def test_bad_fix_between_endpoints_is_logged_and_invalidates_assurance():
@@ -200,3 +201,16 @@ def test_new_accuracy_budgets_increase_uncertainty():
 def test_new_range_budget_can_meet_half_meter():
     r = simulate(Scenario(elapsed_s=40,range_interval_s=.5))
     assert r['settled_vertical_m'] < .5
+
+
+def test_camera_layer_geometry_modality_and_disabled_inputs():
+    s = Scenario(elapsed_s=2)
+    layers = views(s, simulate(s))['Camera layers']
+    assert layers['Forward visible']['Source image'].tobytes() != layers['Downward visible']['Source image'].tobytes()
+    assert layers['Forward visible']['Scene labels'].tobytes() != layers['Downward visible']['Scene labels'].tobytes()
+    assert layers['Forward visible']['Edge features'].tobytes() != layers['Forward thermal']['Edge features'].tobytes()
+    s = replace(s, visible=False)
+    layers = views(s, simulate(s))['Camera layers']
+    disabled = layers['Forward visible']
+    assert disabled['Source image'].tobytes() == disabled['Scene labels'].tobytes()
+    assert layers['Forward thermal']['Source image'].tobytes() != disabled['Source image'].tobytes()

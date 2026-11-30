@@ -154,30 +154,40 @@ def disabled_view(label):
     return image
 
 
+def image_layers(source, labels, landmarks, quality, enabled, threshold):
+    """Illustrative layers for one view, retaining its geometry and modality."""
+    if not enabled:
+        placeholder = disabled_view("SELECTED CAMERA DISABLED")
+        return {name: placeholder for name in ["Source image", "Edge features", "Scene labels", "Candidate tracks"]}
+    semantic_array = np.zeros((SIZE[1], SIZE[0], 3), dtype=np.uint8)
+    for value, color in PALETTE.items():
+        semantic_array[np.asarray(labels) == value] = color
+    tracks = source.copy()
+    draw = ImageDraw.Draw(tracks)
+    count = int(len(landmarks) * quality) if quality >= threshold else 0
+    for u, v in landmarks[:count]:
+        draw.ellipse((u-4,v-4,u+4,v+4), outline=(78,238,183), width=2)
+    return {"Source image": source,
+            "Edge features": source.convert("L").filter(ImageFilter.FIND_EDGES),
+            "Scene labels": Image.fromarray(semantic_array), "Candidate tracks": tracks}
+
+
 def views(s, result):
     forward, labels, landmarks = render_base(s)
     down, down_labels, down_landmarks = render_base(s, True)
     visible = weather(forward, labels, s)
     thermal = weather(forward, labels, s, True)
     nadir = weather(down, down_labels, s)
-    processing_view = nadir
-    processing_quality = result["qualities"]["Visible cameras"]
-    if not s.visible and s.thermal:
-        processing_view = weather(down, down_labels, s, True)
-        processing_quality = result["qualities"]["Thermal camera"]
-    edges = processing_view.convert("L").filter(ImageFilter.FIND_EDGES)
-    semantic_array = np.zeros((SIZE[1], SIZE[0], 3), dtype=np.uint8)
-    for value, color in PALETTE.items():
-        semantic_array[np.asarray(down_labels) == value] = color
-    semantic = Image.fromarray(semantic_array)
-    tracks = processing_view.copy()
-    draw = ImageDraw.Draw(tracks)
-    quality = processing_quality
-    count = int(len(down_landmarks) * quality)
-    if processing_quality < s.quality_threshold:
-        count = 0
-    for u,v in down_landmarks[:count]:
-        draw.ellipse((u-4,v-4,u+4,v+4), outline=(78, 238, 183), width=2)
+    thermal_down = weather(down, down_labels, s, True)
+    camera_layers = {
+        "Forward visible": image_layers(visible, labels, landmarks, result["qualities"]["Visible cameras"], s.visible, s.quality_threshold),
+        "Downward visible": image_layers(nadir, down_labels, down_landmarks, result["qualities"]["Visible cameras"], s.visible, s.quality_threshold),
+        "Forward thermal": image_layers(thermal, labels, landmarks, result["qualities"]["Thermal camera"], s.thermal, s.quality_threshold),
+        "Downward thermal (simulated viewpoint)": image_layers(thermal_down, down_labels, down_landmarks, result["qualities"]["Thermal camera"], s.thermal, s.quality_threshold),
+    }
+    # Retain the legacy downward-layer products for existing consumers.
+    legacy = camera_layers["Downward visible" if s.visible or not s.thermal else "Downward thermal (simulated viewpoint)"]
+    edges, semantic, tracks = (legacy[name] for name in ["Edge features", "Scene labels", "Candidate tracks"])
     radar = Image.new("RGB", SIZE, (9, 22, 36))
     draw = ImageDraw.Draw(radar)
     for radius in [70, 140, 210, 280, 350, 420]:
@@ -207,4 +217,4 @@ def views(s, result):
         semantic = disabled_view("NO CAMERA INPUT")
     return {"Reference scene": forward, "Visible forward": visible, "Thermal forward": thermal,
             "Visible downward": nadir, "Radar returns": radar, "Edge features": edges,
-            "Scene labels": semantic, "Candidate tracks": tracks}
+            "Scene labels": semantic, "Candidate tracks": tracks, "Camera layers": camera_layers}

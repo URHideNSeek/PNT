@@ -60,3 +60,18 @@ def test_optimized_preset_buttons():
         assert r['settled_horizontal_m'] < 1 and r['settled_vertical_m'] < .5
         if light != 'Day':
             assert s['thermal_reference'] and s['image_width'] == 1280
+
+
+def test_processing_camera_selector_and_disabled_source():
+    app = AppTest.from_file(str(ROOT / 'app.py'), default_timeout=60).run()
+    for camera in ['Forward visible','Downward visible','Forward thermal','Downward thermal (simulated viewpoint)']:
+        app.selectbox(key='processing_camera').select(camera).run()
+        assert not app.exception
+        assert any(f'Selected source: {camera}.' in c.value for c in app.caption)
+    app.checkbox(key='visible').uncheck()
+    app.selectbox(key='processing_camera').select('Forward visible').run()
+    assert not app.exception
+    assert any('Selected camera is disabled' in c.value for c in app.info)
+    app.selectbox(key='processing_camera').select('Forward thermal').run()
+    assert not app.exception
+    assert not any('Selected camera is disabled' in c.value for c in app.info)
