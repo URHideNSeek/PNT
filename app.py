@@ -52,6 +52,7 @@ def apply_design(settings):
 optimization_path = Path(__file__).with_name("optimization_results.json")
 if optimization_path.exists():
     designs = json.loads(optimization_path.read_text())
+    st.caption("Starting configuration: optimized clear-weather daylight design. Best tested settings assume transmitting radar and the accuracy budgets shown in the controls.")
     with st.expander("Daylight and nighttime optimized settings"):
         st.caption("Bounded design study: 5 miles at 30 mph; suburban; clear; visibility 10 km; GNSS denied. These are assumed sensor capabilities. Best is within the tested grid, not a proven hardware optimum.")
         table = []
@@ -100,7 +101,7 @@ with st.sidebar:
         overcast = st.checkbox("Overcast", key="overcast",
             help='Apply an assumed reduction in visible illumination and contrast. This represents cloud cover above the aircraft; reduced viewing distance is controlled separately by meteorological visibility.',
         )
-        visibility = st.select_slider("Meteorological visibility (m)", [50,100,200,500,1000,2000,5000,10000], value=5000, key="visibility",
+        visibility = st.select_slider("Meteorological visibility (m)", [50,100,200,500,1000,2000,5000,10000], value=10000, key="visibility",
             help='Meteorological viewing distance in meters. Shorter visibility increases assumed atmospheric attenuation of visible, thermal, and LiDAR observations. The thermal response is illustrative and requires calibration.',
         )
         rain = st.selectbox("Rain", list(LEVELS), key="rain",
@@ -134,7 +135,7 @@ with st.sidebar:
         thermal = st.checkbox("Thermal / LWIR camera", True, key="thermal",
             help='Enable the thermal/LWIR camera for relative-motion aiding. Absolute thermal map updates also require a compatible reference or validated cross-modal matcher. Disabling thermal removes its observations.',
         )
-        radar = st.checkbox("Active radar · transmission enabled", False, key="radar",
+        radar = st.checkbox("Active radar · transmission enabled", True, key="radar",
             help='Enable transmitting radar and its assumed velocity observations. It may improve relative motion when camera aiding is weak. This version does not provide absolute radar map fixes.',
         )
         lidar = st.checkbox("Downward LiDAR altimeter", True, key="lidar",
@@ -153,10 +154,10 @@ with st.sidebar:
         reference_snow = st.checkbox("Reference imagery also shows snow", False, key="reference_snow", disabled=not map_available,
             help='Indicate whether the reference imagery shows snow-covered ground. Matching reference and current cover avoids the additional snow-mismatch penalty. This setting applies only to map matching.',
         )
-        map_sigma = st.number_input("Map registration uncertainty, 1σ per axis (m)", .01, 100., .15, step=.01, key="map_sigma", disabled=not map_available,
+        map_sigma = st.number_input("Map registration uncertainty, 1σ per axis (m)", .01, 100., 0.05, step=.01, key="map_sigma", disabled=not map_available,
             help='One-standard-deviation uncertainty in map georegistration, per horizontal axis, in meters. Larger values limit the accuracy of absolute image fixes even when the visual match looks strong.',
         )
-        map_interval = st.slider("Nominal map-fix interval (s)", .2, 120., 1., step=.2, key="map_interval", disabled=not map_available,
+        map_interval = st.slider("Nominal map-fix interval (s)", .2, 120., 0.2, step=.2, key="map_interval", disabled=not map_available,
             help='Nominal seconds between attempted absolute image-map fixes. Updates occur at the exact selected interval when image quality is sufficient and fixes have not been withheld.',
         )
         cutoff_max = min(600, max(1, int(elapsed)))
@@ -165,64 +166,64 @@ with st.sidebar:
         cutoff = st.slider("Withhold map fixes for final (s)", 0, cutoff_max, 0, key="cutoff", disabled=not map_available,
             help='Withhold map fixes during this final number of seconds before the selected mission-progress point. Use it to explore missed landmarks near handoff. GNSS and relative-motion observations remain governed by their own settings.',
         )
-        threshold = st.slider("Minimum assumed quality index", .05, .8, .20, .05, key="threshold",
+        threshold = st.slider("Minimum assumed quality index", .05, .8, 0.2, .05, key="threshold",
             help='Minimum assumed source quality on a zero-to-one scale for eligibility. Raising it rejects more low-quality observations. The quality score is a heuristic, not a calibrated probability of detection.',
         )
     with st.expander("Camera and ranging assumptions"):
-        image_width = st.selectbox("Camera width (pixels)", [640,1280,1920,3840], index=1, key="image_width", disabled=not visible and not thermal,
+        image_width = st.selectbox("Camera width (pixels)", [640,1280,1920,3840], index=3, key="image_width", disabled=not visible and not thermal,
             help='Horizontal camera sampling in pixels. More pixels reduce ground distance per pixel for a fixed altitude and field of view. The selected sampling also affects the displayed image detail.',
         )
-        fov = st.slider("Horizontal field of view (degrees)", 30, 110, 70, key="fov", disabled=not visible and not thermal,
+        fov = st.slider("Horizontal field of view (degrees)", 30, 110, 110, key="fov", disabled=not visible and not thermal,
             help='Horizontal camera field of view in degrees. A wider angle shows more ground but spreads the same pixels across a larger footprint, affecting sampling and motion blur.',
         )
-        exposure = st.slider("Exposure / integration time (ms)", .1, 40., 2., .1, key="exposure", disabled=not visible and not thermal,
+        exposure = st.slider("Exposure / integration time (ms)", .1, 40., 2.0, .1, key="exposure", disabled=not visible and not thermal,
             help='Camera exposure or integration interval in milliseconds. Longer exposure changes visible brightness and increases motion smear when the aircraft moves. The same interval is used for the illustrative camera blur calculation.',
         )
-        thermal_contrast = st.slider("Thermal contrast assumption", .05, 1., .7, .05, key="thermal_contrast", disabled=not thermal,
+        thermal_contrast = st.slider("Thermal contrast assumption", .05, 1., 1.0, .05, key="thermal_contrast", disabled=not thermal,
             help='Assumed distinguishability of thermal features on a zero-to-one scale. Lower contrast reduces thermal image detail and observation quality. This is an illustrative parameter rather than a measured temperature difference.',
         )
         lidar_max = st.number_input("Selected LiDAR maximum range (m)", 5., 1000., 400., step=10., key="lidar_max", disabled=not lidar,
             help='Maximum usable range of the selected downward LiDAR in meters. The range source is rejected above this height; weather and window quality can also make it unusable below the limit.',
         )
-        visual_velocity = st.number_input("Visual velocity noise at quality 1, 1σ (m/s)", .01, 5., .1, step=.01, key="visual_velocity", disabled=not visible and not thermal,
+        visual_velocity = st.number_input("Visual velocity noise at quality 1, 1σ (m/s)", .01, 5., 0.01, step=.01, key="visual_velocity", disabled=not visible and not thermal,
             help='One-standard-deviation velocity noise in meters per second at source quality one. Actual modeled noise increases as image quality falls. Thermal uses an additional factor of 1.5. It affects position only when camera motion aiding is selected.',
         )
-        radar_velocity = st.number_input("Radar velocity noise at quality 1, 1σ (m/s)", .01, 5., .15, step=.01, key="radar_velocity", disabled=not radar,
+        radar_velocity = st.number_input("Radar velocity noise at quality 1, 1σ (m/s)", .01, 5., 0.01, step=.01, key="radar_velocity", disabled=not radar,
             help='One-standard-deviation radar velocity noise in meters per second at quality one. Actual modeled noise increases as radar quality falls. Applies when radar is enabled and its velocity observation is selected.',
         )
     with st.expander("Accuracy budgets and update rates"):
-        range_sigma = st.number_input('Range noise at quality 1, 1σ (m)', 0.01, 2.0, 0.1, step=0.01, format="%.3f", key='range_sigma', disabled=not lidar, help='Random range uncertainty before weather-quality scaling. Sensor accuracy must be measured at the actual range and target reflectivity.')
-        height_datum = st.number_input('Surface elevation / datum uncertainty, 1σ (m)', 0.01, 5.0, 0.1, step=0.01, format="%.3f", key='height_datum', disabled=not lidar, help='Combined uncertainty of mapped surface elevation and vertical datum alignment. A range return alone cannot determine absolute altitude.')
-        range_calibration = st.number_input('Range calibration uncertainty, 1σ (m)', 0.0, 1.0, 0.03, step=0.01, format="%.3f", key='range_calibration', disabled=not lidar, help='Residual systematic ranging and mounting calibration error. Retained in the vertical observation floor.')
-        camera_calibration = st.number_input('Camera/map calibration uncertainty, 1σ (m)', 0.0, 1.0, 0.03, step=0.01, format="%.3f", key='camera_calibration', disabled=not map_available, help='Horizontal residual calibration error beyond map registration and image sampling. Retained per axis.')
-        attitude_accuracy = st.number_input('Attitude/boresight uncertainty, 1σ (deg)', 0.0, 1.0, 0.01, step=0.001, format="%.3f", key='attitude_accuracy', disabled=not map_available, help='Residual angular projection error, converted to horizontal uncertainty using altitude × angle in radians. Separate from initial INS tilt.')
-        timing_accuracy = st.number_input('Residual timestamp uncertainty, 1σ (s)', 0.0, 1.0, 0.005, step=0.001, format="%.3f", key='timing_accuracy', disabled=not map_available, help='Residual synchronization uncertainty after compensation. Horizontal uncertainty contribution is groundspeed × timestamp uncertainty.')
-        map_latency = st.number_input('Compensated map-processing age (s)', 0.0, 5.0, 0.1, step=0.05, format="%.3f", key='map_latency', disabled=not map_available, help='Approximate compensated fix-age uncertainty uses velocity noise × age. This is not a delayed-state estimator. Without velocity aiding the model uses speed × age.')
-        motion_interval = st.number_input('Motion observation interval (s)', 0.1, 10.0, 0.5, step=0.1, format="%.3f", key='motion_interval', disabled=not visible and not thermal and not radar, help='Interval for accepted camera/radar velocity candidates. GNSS and barometer keep a separate 2 s cadence.')
-        range_interval = st.number_input('Range observation interval (s)', 0.1, 10.0, 0.5, step=0.1, format="%.3f", key='range_interval', disabled=not lidar, help='Interval between candidate downward-range observations. Shorter intervals reduce vertical growth between observations.')
+        range_sigma = st.number_input('Range noise at quality 1, 1σ (m)', 0.01, 2.0, 0.03, step=0.01, format="%.3f", key='range_sigma', disabled=not lidar, help='Random range uncertainty before weather-quality scaling. Sensor accuracy must be measured at the actual range and target reflectivity.')
+        height_datum = st.number_input('Surface elevation / datum uncertainty, 1σ (m)', 0.01, 5.0, 0.05, step=0.01, format="%.3f", key='height_datum', disabled=not lidar, help='Combined uncertainty of mapped surface elevation and vertical datum alignment. A range return alone cannot determine absolute altitude.')
+        range_calibration = st.number_input('Range calibration uncertainty, 1σ (m)', 0.0, 1.0, 0.01, step=0.01, format="%.3f", key='range_calibration', disabled=not lidar, help='Residual systematic ranging and mounting calibration error. Retained in the vertical observation floor.')
+        camera_calibration = st.number_input('Camera/map calibration uncertainty, 1σ (m)', 0.0, 1.0, 0.02, step=0.01, format="%.3f", key='camera_calibration', disabled=not map_available, help='Horizontal residual calibration error beyond map registration and image sampling. Retained per axis.')
+        attitude_accuracy = st.number_input('Attitude/boresight uncertainty, 1σ (deg)', 0.0, 1.0, 0.005, step=0.001, format="%.3f", key='attitude_accuracy', disabled=not map_available, help='Residual angular projection error, converted to horizontal uncertainty using altitude × angle in radians. Separate from initial INS tilt.')
+        timing_accuracy = st.number_input('Residual timestamp uncertainty, 1σ (s)', 0.0, 1.0, 0.002, step=0.001, format="%.3f", key='timing_accuracy', disabled=not map_available, help='Residual synchronization uncertainty after compensation. Horizontal uncertainty contribution is groundspeed × timestamp uncertainty.')
+        map_latency = st.number_input('Compensated map-processing age (s)', 0.0, 5.0, 0.05, step=0.05, format="%.3f", key='map_latency', disabled=not map_available, help='Approximate compensated fix-age uncertainty uses velocity noise × age. This is not a delayed-state estimator. Without velocity aiding the model uses speed × age.')
+        motion_interval = st.number_input('Motion observation interval (s)', 0.1, 10.0, 0.2, step=0.1, format="%.3f", key='motion_interval', disabled=not visible and not thermal and not radar, help='Interval for accepted camera/radar velocity candidates. GNSS and barometer keep a separate 2 s cadence.')
+        range_interval = st.number_input('Range observation interval (s)', 0.1, 10.0, 0.1, step=0.1, format="%.3f", key='range_interval', disabled=not lidar, help='Interval between candidate downward-range observations. Shorter intervals reduce vertical growth between observations.')
     with st.expander("Initialization and fault injection"):
-        position = st.number_input("Initial position uncertainty, 1σ (m)", .01, 100., 1., step=.1, key="position",
+        position = st.number_input("Initial position uncertainty, 1σ (m)", .01, 100., 1.0, step=.1, key="position",
             help='One-standard-deviation starting position uncertainty in meters. It initializes horizontal and vertical uncertainty before observations are processed. Later aiding may reduce its effect.',
         )
-        velocity = st.number_input("Initial velocity uncertainty, 1σ (m/s)", .01, 5., .1, step=.01, key="velocity",
+        velocity = st.number_input("Initial velocity uncertainty, 1σ (m/s)", .01, 5., 0.1, step=.01, key="velocity",
             help='One-standard-deviation starting velocity uncertainty in meters per second. It initializes both horizontal and vertical motion uncertainty. Better observations can constrain this error over time.',
         )
-        tilt = st.number_input("Initial tilt uncertainty, 1σ (deg)", .001, 5., .05, step=.01, format="%.3f", key="tilt", disabled=not ins,
+        tilt = st.number_input("Initial tilt uncertainty, 1σ (deg)", .001, 5., 0.05, step=.01, format="%.3f", key="tilt", disabled=not ins,
             help='One-standard-deviation initial attitude tilt uncertainty in degrees. Tilt projects gravity into the horizontal acceleration estimate, increasing position uncertainty when aiding is insufficient. Applies when INS is enabled.',
         )
-        accel = st.number_input("Custom accel bias assumption (µg)", 1., 1000., 18., step=1., key="accel", disabled=not ins or profile != "Custom",
+        accel = st.number_input("Custom accel bias assumption (µg)", 1., 1000., 18.0, step=1., key="accel", disabled=not ins or profile != "Custom",
             help='Custom accelerometer bias uncertainty in micro-g, where one micro-g is one millionth of standard gravity. Larger bias drives greater inertial drift. Active only with INS enabled and the Custom profile selected.',
         )
         gyro = st.number_input("Custom gyro bias assumption (deg/hr)", .01, 100., 1.5, step=.1, key="gyro", disabled=not ins or profile != "Custom",
             help='Custom gyro bias uncertainty in degrees per hour. It drives increasing tilt uncertainty and associated horizontal drift. Active only with INS enabled and the Custom profile selected.',
         )
-        arw = st.number_input("Custom gyro ARW (deg/√hr)", .01, 5., .14, step=.01, key="arw", disabled=not ins or profile != "Custom",
+        arw = st.number_input("Custom gyro ARW (deg/√hr)", .01, 5., 0.14, step=.01, key="arw", disabled=not ins or profile != "Custom",
             help='Custom gyro angle random walk in degrees per square-root hour. It represents angular noise that accumulates in inertial propagation. Active only with INS enabled and the Custom profile selected.',
         )
-        map_fault = st.number_input("Injected map residual (m)", 0., 1000., 0., step=5., key="map_fault", disabled=not map_available,
+        map_fault = st.number_input("Injected map residual (m)", 0., 1000., 0.0, step=5., key="map_fault", disabled=not map_available,
             help='Injected instantaneous map-position residual in meters. The trust gate compares it with predicted and observation uncertainty. A selected nonzero injected residual invalidates the displayed position-assurance claim.',
         )
-        gps_fault = st.number_input("Injected misleading GNSS residual (m)", 0., 1000., 100., step=5., key="gps_fault", disabled=gps != "Misleading position",
+        gps_fault = st.number_input("Injected misleading GNSS residual (m)", 0., 1000., 100.0, step=5., key="gps_fault", disabled=gps != "Misleading position",
             help='Injected GNSS-position residual in meters for Misleading position mode. Large offsets may be rejected; small offsets or large predicted uncertainty may allow acceptance. Acceptance invalidates the modeled assurance claim.',
         )
 
@@ -230,7 +231,7 @@ st.subheader("Your navigation tolerances")
 horizontal_control, vertical_control = st.columns(2)
 tolerance = horizontal_control.slider("Horizontal tolerance · radius (m)", 0.10, 10.0, 1.0, step=0.10, format="%.2f", key="tolerance",
     help="Choose a horizontal radius from 10 cm to 10 m. The model calculates the probability of horizontal error being inside this circle and checks whether it is at least 95%. Changing the requirement does not improve sensor accuracy.")
-vertical_tolerance = vertical_control.slider("Vertical tolerance · ± height (m)", 0.10, 10.0, .5, step=0.10, format="%.2f", key="vertical_tolerance",
+vertical_tolerance = vertical_control.slider("Vertical tolerance · ± height (m)", 0.10, 10.0, 0.5, step=0.10, format="%.2f", key="vertical_tolerance",
     help="Choose a vertical error allowance from ±10 cm to ±10 m. The model calculates the probability of height error being within this allowance and checks whether it is at least 95%. This is separate from horizontal confidence.")
 
 scenario = Scenario(speed_mph=speed, altitude_ft=altitude, distance_miles=distance, elapsed_s=elapsed,
