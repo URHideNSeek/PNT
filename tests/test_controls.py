@@ -75,6 +75,7 @@ CASES = [
     ("cutoff", 120, {}, "fix_gap"),
     ("threshold", .8, {"overcast":True}, "quality_gate"),
     ("tolerance", .5, {}, "tolerance"),
+    ("vertical_tolerance", .1, {}, "vertical_tolerance"),
     ("image_width", 640, {}, "sampling"),
     ("fov", 110, {}, "sampling"),
     ("exposure", 20., {}, "exposure"),
@@ -150,6 +151,9 @@ def test_each_input_effect(key, value, settings, expectation):
     elif expectation == "quality_gate":
         assert after["velocity_source"] == "None"
         assert after["last_fix"] == "Initial alignment"
+    elif expectation == "vertical_tolerance":
+        assert after["within_vertical_tolerance"] < before["within_vertical_tolerance"]
+        assert after["vertical_m"] == before["vertical_m"]
     elif expectation == "tolerance":
         assert after["within_tolerance"] < before["within_tolerance"]
         assert after["radius_m"] == before["radius_m"]
