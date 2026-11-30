@@ -26,3 +26,23 @@ def test_normal_entry_and_environment_controls():
     app.slider(key="speed").set_value(0)
     app.run()
     assert not app.exception
+
+
+def test_main_page_tolerance_sliders():
+    app = AppTest.from_file(str(ROOT / 'app.py'), default_timeout=40).run()
+    assert not any(w.key in ('tolerance', 'vertical_tolerance') for w in app.sidebar.slider)
+    baseline = app.session_state['current_result']
+    for value in (0.1, 10.0):
+        app.slider(key='tolerance').set_value(value)
+        app.slider(key='vertical_tolerance').set_value(value).run()
+        assert not app.exception
+        result = app.session_state['current_result']
+        assert result['radius_m'] == baseline['radius_m']
+        assert result['vertical_m'] == baseline['vertical_m']
+        assert app.session_state['current_scenario']['vertical_tolerance_m'] == value
+        if value == 0.1:
+            assert result['within_vertical_tolerance'] < .95
+            assert any('NO, IN THIS MODEL' in w.value for w in app.warning)
+        else:
+            assert result['within_vertical_tolerance'] > .95
+            assert any('YES, IN THIS MODEL' in w.value for w in app.success)
